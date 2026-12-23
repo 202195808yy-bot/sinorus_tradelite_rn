@@ -4,12 +4,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
-import { FX_RATES, INITIAL_TASKS } from '../data/mockData';
 import { getRoleLabel } from '../i18n/translations';
 import { THEME } from '../theme/theme';
 import { UserRole } from '../types/models';
 
-type FeedFilter = 'all' | 'order' | 'rfq' | 'logistics' | 'doc_pay';
+type TodoCategory = 'all' | 'overdue' | 'rfq' | 'order' | 'doc' | 'finance';
 
 interface QuickActionDef {
   ic: string;
@@ -17,6 +16,19 @@ interface QuickActionDef {
   ru: string;
   route: string;
   bg: string;
+}
+
+interface ActionableTodo {
+  id: string;
+  category: Exclude<TodoCategory, 'all'>;
+  urgent: boolean;
+  priority: number; // lower = higher priority
+  badgeLabel: string;
+  badgeVariant: 'primary' | 'success' | 'warning' | 'error';
+  title: string;
+  meta: string;
+  targetRoute: string;
+  targetParams?: Record<string, any>;
 }
 
 function getQuickActionsForRole(role: UserRole, pendingSync: number): QuickActionDef[] {
@@ -98,14 +110,6 @@ function formatCompactRub(amountRub: number, isZh: boolean): string {
   return `≈ ${Math.round(amountRub).toLocaleString('en-US')} ₽`;
 }
 
-function classifyEvent(eventType: string): FeedFilter {
-  const t = eventType.toLowerCase();
-  if (t.includes('rfq') || t.includes('offer') || t.includes('quote')) return 'rfq';
-  if (t.includes('ship') || t.includes('track') || t.includes('logistics')) return 'logistics';
-  if (t.includes('doc') || t.includes('pay') || t.includes('incident') || t.includes('invoice')) return 'doc_pay';
-  return 'order';
-}
-
 function routeForEvent(eventType: string): string {
   const t = eventType.toLowerCase();
   if (t.includes('rfq') || t.includes('offer') || t.includes('quote')) return 'CompareOffers';
@@ -155,12 +159,14 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     refreshLiveData,
   } = useApp();
   const isZh = lang === 'zh';
-  const [feedFilter, setFeedFilter] = useState<FeedFilter>('all');
+  const [sectionTab, setSectionTab] = useState<'todo' | 'feed'>('todo');
+  const [todoFilter, setTodoFilter] = useState<TodoCategory>('all');
+  const [doneIds, setDoneIds] = useState<string[]>([]);
 
   const pendingSync = syncQueue.filter((s) => s.status !== 'applied').length;
   const quickActions = useMemo(() => getQuickActionsForRole(role, pendingSync), [role, pendingSync]);
 
-  // Compute live KPI metrics (prefer Django /api/v1/dashboard/ when online, else compute from Redux collections)
+  // Live KPI metrics
   const totalOrdersCny = useMemo(() => orders.reduce((sum, o) => sum + (o.amountCny || 0), 0), [orders]);
   const openIncidentsCount = useMemo(() => incidents.filter((i) => i.status !== 'resolved').length, [incidents]);
   const expiringDocsCount = useMemo(
@@ -174,60 +180,173 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
       .reduce((sum, p) => sum + (p.amountCny || 0), 0);
   }, [dashboard, payments]);
 
-  const attentionCount = dashboard?.attentionRequired ?? INITIAL_TASKS.length;
-  const overdueCount = dashboard?.overdueTasks ?? INITIAL_TASKS.filter((t) => t.overdue).length;
+  // Synthesize real actionable categorized to-dos from live Redux/Django state
+  const allTodos = useMemo<ActionableTodo[]>(() => {
+    const items: ActionableTodo[] = [];
+
+    // 1. Open / in-progress incidents -> urgent/overdue
+    incidents
+      .filter((inc) => inc.status !== 'resolved')
+      .forEach((inc) => {
+        items.push({
+          id: `todo-inc-${inc.id}`,
+          category: 'overdue',
+          urgent: true,
+          priority: 1,
+          badgeLabel: isZh ? '紧急异常' : 'Инцидент',
+          badgeVariant: 'error',
+          title: isZh ? `处理异常：${inc.titleZh}` : `Инцидент: ${inc.titleRu}`,
+          meta: `${inc.orderNo} · ${isZh ? inc.reporterZh : inc.reporterRu} · ${inc.time}`,
+          targetRoute: 'Incidents',
+        });
+      });
+
+    // 2. Missing / expiring / pending documents -> doc (and urgent if missing/expiring)
+    documents
+      .filter((d) => d.status !== 'verified')
+      .forEach((d) => {
+        const isUrgent = d.status === 'missing' || d.status === 'expiring';
+        items.push({
+          id: `todo-doc-${d.id}`,
+          category: 'doc',
+          urgent: isUrgent,
+          priority: isUrgent ? 2 : 5,
+          badgeLabel:
+            d.status === 'missing'
+              ? isZh ? '单证缺失' : 'Нет док.'
+              : d.status === 'expiring'
+              ? isZh ? '即将到期' : 'Истекает'
+              : isZh ? '待审核' : 'На проверке',
+          badgeVariant: isUrgent ? 'error' : 'primary',
+          title:
+            d.status === 'missing'
+              ? isZh ? `补传单证：${d.titleZh}` : `Загрузить: ${d.titleRu}`
+              : isZh ? `核验单证：${d.titleZh}` : `Проверить: ${d.titleRu}`,
+          meta: `${d.orderNo} · ${d.code} · ${d.filename}`,
+          targetRoute: 'Documents',
+        });
+      });
+
+    // 3. Pending / submitted / disputed payments -> finance
+    payments
+      .filter((p) => p.status !== 'confirmed')
+      .forEach((p) => {
+        const isDisputed = p.status === 'disputed';
+        const isSubmitted = p.status === 'submitted';
+        items.push({
+          id: `todo-pay-${p.id}`,
+          category: 'finance',
+          urgent: isDisputed,
+          priority: isDisputed ? 2 : 3,
+          badgeLabel: isDisputed
+            ? isZh ? '款项争议' : 'Спор'
+            : isSubmitted
+            ? isZh ? '待确认到账' : 'Подтвердить'
+            : isZh ? '待付款' : 'К оплате',
+          badgeVariant: isDisputed ? 'error' : 'warning',
+          title: isSubmitted
+            ? isZh ? `核验到账：${p.number} (${formatCompactCny(p.amountCny, true)})` : `Подтвердить: ${p.number} (${formatCompactCny(p.amountCny, false)})`
+            : isZh ? `提交付款水单：${p.number} (${formatCompactCny(p.amountCny, true)})` : `Оплатить счёт: ${p.number} (${formatCompactCny(p.amountCny, false)})`,
+          meta: `${p.orderNo} · ${isZh ? p.counterpartyZh : p.counterpartyRu} · ${p.channel}`,
+          targetRoute: 'Payments',
+        });
+      });
+
+    // 4. Open RFQs / Supplier Quotes -> rfq
+    const openRfqCount = dashboard?.openRequests ?? 1;
+    if (openRfqCount > 0 && (role === 'R1_BUYER' || role === 'R2_SUPPLIER' || role === 'R6_ADMIN')) {
+      items.push({
+        id: 'todo-rfq-active',
+        category: 'rfq',
+        urgent: false,
+        priority: 4,
+        badgeLabel: isZh ? `询报价 (${openRfqCount})` : `RFQ (${openRfqCount})`,
+        badgeVariant: 'primary',
+        title:
+          role === 'R2_SUPPLIER'
+            ? isZh ? `有 ${openRfqCount} 笔采购询价待提交报价` : `Ожидают КП по ${openRfqCount} запросам RFQ`
+            : isZh ? `对比供应商报价并确认中标方案` : `Сравнить КП поставщиков и выбрать победителя`,
+        meta: isZh ? '支持 CNY/RUB 实时折算与交期排序' : 'Сравнение в CNY/RUB и по срокам поставки',
+        targetRoute: role === 'R2_SUPPLIER' ? 'SupplierQuote' : 'CompareOffers',
+      });
+    }
+
+    // 5. Active orders needing execution / customs / delivery -> order
+    orders
+      .filter((o) => o.status !== 'delivered')
+      .slice(0, 4)
+      .forEach((o) => {
+        const isCustoms = o.status === 'customs';
+        items.push({
+          id: `todo-ord-${o.id}`,
+          category: 'order',
+          urgent: o.incidentsCount > 0,
+          priority: isCustoms ? 4 : 6,
+          badgeLabel: isCustoms
+            ? isZh ? '口岸清关' : 'Таможня'
+            : isZh ? `履约 ${o.stageCurrent}/${o.stageTotal}` : `Этап ${o.stageCurrent}/${o.stageTotal}`,
+          badgeVariant: isCustoms ? 'warning' : 'primary',
+          title: isZh ? `跟进订单：${o.titleZh}` : `Заказ: ${o.titleRu}`,
+          meta: `${o.number} · ${isZh ? o.supplierZh : o.supplierRu} · ETA ${o.eta}`,
+          targetRoute: 'OrderDetail',
+          targetParams: { orderNo: o.number },
+        });
+      });
+
+    // 6. Pending / conflict offline sync items -> order
+    syncQueue
+      .filter((op) => op.status !== 'applied')
+      .forEach((op) => {
+        const isConflict = op.status === 'conflict';
+        items.push({
+          id: `todo-sync-${op.id}`,
+          category: 'order',
+          urgent: isConflict,
+          priority: isConflict ? 2 : 5,
+          badgeLabel: isConflict ? (isZh ? '同步冲突' : 'Конфликт') : isZh ? '离线待发' : 'Офлайн',
+          badgeVariant: isConflict ? 'error' : 'warning',
+          title: isZh ? `离线同步：${op.titleZh}` : `Офлайн-синк: ${op.titleRu}`,
+          meta: `${op.orderNo} · ${op.time}`,
+          targetRoute: 'OfflineSync',
+        });
+      });
+
+    return items.sort((a, b) => a.priority - b.priority);
+  }, [incidents, documents, payments, orders, syncQueue, dashboard, role, isZh]);
+
+  const activeTodos = useMemo(() => allTodos.filter((t) => !doneIds.includes(t.id)), [allTodos, doneIds]);
+
+  const filteredTodos = useMemo(() => {
+    if (todoFilter === 'all') return activeTodos;
+    if (todoFilter === 'overdue') return activeTodos.filter((t) => t.urgent || t.category === 'overdue');
+    return activeTodos.filter((t) => t.category === todoFilter);
+  }, [activeTodos, todoFilter]);
+
+  const todoChips: { k: TodoCategory; zh: string; ru: string; count: number; alert?: boolean }[] = [
+    { k: 'all', zh: '全部', ru: 'Все', count: activeTodos.length },
+    {
+      k: 'overdue',
+      zh: '紧急/逾期',
+      ru: 'Срочно',
+      count: activeTodos.filter((t) => t.urgent || t.category === 'overdue').length,
+      alert: true,
+    },
+    { k: 'rfq', zh: '询报价', ru: 'RFQ', count: activeTodos.filter((t) => t.category === 'rfq').length },
+    { k: 'order', zh: '订单/物流', ru: 'Заказы', count: activeTodos.filter((t) => t.category === 'order').length },
+    { k: 'doc', zh: '报关单证', ru: 'Документы', count: activeTodos.filter((t) => t.category === 'doc').length },
+    { k: 'finance', zh: '跨境结算', ru: 'Оплаты', count: activeTodos.filter((t) => t.category === 'finance').length },
+  ];
+
+  const liveEvents = dashboard?.recentEvents ?? [];
+  const attentionCount = Math.max(activeTodos.length, (dashboard?.attentionRequired ?? 0) - doneIds.length);
+  const urgentCount = activeTodos.filter((t) => t.urgent || t.category === 'overdue').length;
   const openRfqCount = dashboard?.openRequests ?? 1;
   const activeOrdersCount = dashboard?.activeOrders ?? orders.length;
   const riskTotal = expiringDocsCount + openIncidentsCount;
 
-  // Live deal events from Django or offline demo tasks
-  const hasLiveEvents = Boolean(dashboard && dashboard.recentEvents.length > 0);
-
-  const feedItems = useMemo(() => {
-    if (hasLiveEvents && dashboard) {
-      return dashboard.recentEvents.map((ev, idx) => {
-        const cat = classifyEvent(ev.eventType);
-        const badge = badgeForEvent(ev.eventType, isZh);
-        return {
-          id: `live-${idx}-${ev.orderNumber}`,
-          category: cat,
-          badgeLabel: badge.label,
-          badgeVariant: badge.variant,
-          overdue: ev.eventType.toLowerCase().includes('incident'),
-          title: isZh ? ev.titleZh : ev.titleRu,
-          meta: [ev.orderNumber, ev.actorName, ev.timestamp].filter(Boolean).join(' · '),
-          targetRoute: routeForEvent(ev.eventType),
-        };
-      });
-    }
-    return INITIAL_TASKS.map((t) => ({
-      id: t.id,
-      category: (t.category === 'rfq'
-        ? 'rfq'
-        : t.category === 'doc' || t.category === 'finance'
-        ? 'doc_pay'
-        : 'order') as FeedFilter,
-      badgeLabel: isZh ? t.badgeZh : t.badgeRu,
-      badgeVariant: (t.overdue ? 'error' : 'primary') as 'primary' | 'error',
-      overdue: Boolean(t.overdue),
-      title: isZh ? t.titleZh : t.titleRu,
-      meta: isZh ? t.metaZh : t.metaRu,
-      targetRoute: t.targetRoute,
-    }));
-  }, [hasLiveEvents, dashboard, isZh]);
-
-  const filteredFeed = useMemo(
-    () => feedItems.filter((item) => feedFilter === 'all' || item.category === feedFilter),
-    [feedItems, feedFilter]
-  );
-
-  const filterChips: { k: FeedFilter; zh: string; ru: string; count: number }[] = [
-    { k: 'all', zh: '全部', ru: 'Все', count: feedItems.length },
-    { k: 'order', zh: '订单', ru: 'Заказы', count: feedItems.filter((i) => i.category === 'order').length },
-    { k: 'rfq', zh: '询报价', ru: 'RFQ', count: feedItems.filter((i) => i.category === 'rfq').length },
-    { k: 'logistics', zh: '物流', ru: 'Логистика', count: feedItems.filter((i) => i.category === 'logistics').length },
-    { k: 'doc_pay', zh: '单证/结算', ru: 'Док./Оплаты', count: feedItems.filter((i) => i.category === 'doc_pay').length },
-  ];
+  const markDone = (id: string) => {
+    setDoneIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+  };
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
@@ -270,12 +389,15 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
         <View style={styles.kpiGrid}>
           <Pressable
             style={[styles.kpiCard, { borderColor: THEME.colors.highlightBorder }]}
-            onPress={() => setFeedFilter('all')}
+            onPress={() => {
+              setSectionTab('todo');
+              setTodoFilter(urgentCount > 0 ? 'overdue' : 'all');
+            }}
           >
             <Text style={[styles.kpiVal, { color: THEME.colors.primary }]}>{attentionCount}</Text>
             <Text style={styles.kpiLabel}>{isZh ? '待处理事项' : 'Требуют внимания'}</Text>
-            <Text style={[styles.kpiSub, { color: overdueCount > 0 ? THEME.colors.error : THEME.colors.textSecondary }]}>
-              {isZh ? `${overdueCount} 逾期 · ${openRfqCount} 询价` : `${overdueCount} просроч. · ${openRfqCount} RFQ`}
+            <Text style={[styles.kpiSub, { color: urgentCount > 0 ? THEME.colors.error : THEME.colors.textSecondary }]}>
+              {isZh ? `${urgentCount} 紧急 · ${openRfqCount} 询价` : `${urgentCount} срочно · ${openRfqCount} RFQ`}
             </Text>
           </Pressable>
 
@@ -318,52 +440,138 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
           ))}
         </View>
 
-        {/* Live Feed / Categorized Tasks Header */}
-        <View style={styles.rowBetween}>
-          <Text style={styles.sectionTitle}>
-            {hasLiveEvents
-              ? isZh ? '实时业务动态与待办' : 'Лента событий и задачи'
-              : isZh ? '待办任务分类' : 'Задачи по категориям'}
-          </Text>
-          <Pressable onPress={() => navigation.navigate('Documents')}>
-            <Text style={styles.moreLink}>{isZh ? '单证中心 →' : 'Документы →'}</Text>
+        {/* Segmented Switch: Categorized To-Dos vs Live Activity Feed */}
+        <View style={styles.sectionSwitch}>
+          <Pressable
+            style={[styles.segBtn, sectionTab === 'todo' && styles.segBtnActive]}
+            onPress={() => setSectionTab('todo')}
+          >
+            <Text style={[styles.segText, sectionTab === 'todo' && styles.segTextActive]}>
+              📋 {isZh ? `分类待办 (${activeTodos.length})` : `Задачи (${activeTodos.length})`}
+            </Text>
+          </Pressable>
+          <Pressable
+            style={[styles.segBtn, sectionTab === 'feed' && styles.segBtnActive]}
+            onPress={() => setSectionTab('feed')}
+          >
+            <Text style={[styles.segText, sectionTab === 'feed' && styles.segTextActive]}>
+              ⚡ {isZh ? `实时动态 (${liveEvents.length})` : `События (${liveEvents.length})`}
+            </Text>
           </Pressable>
         </View>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-          {filterChips.map((c) => {
-            const act = feedFilter === c.k;
-            return (
-              <Pressable key={c.k} style={[styles.chip, act && styles.chipActive]} onPress={() => setFeedFilter(c.k)}>
-                <Text style={[styles.chipText, act && styles.chipTextActive]}>
-                  {isZh ? `${c.zh} (${c.count})` : `${c.ru} (${c.count})`}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+        {sectionTab === 'todo' ? (
+          <>
+            {/* 6 Category Filter Chips */}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+              {todoChips.map((c) => {
+                const act = todoFilter === c.k;
+                const isRed = Boolean(c.alert && c.count > 0 && !act);
+                return (
+                  <Pressable
+                    key={c.k}
+                    style={[
+                      styles.chip,
+                      act && styles.chipActive,
+                      isRed && { backgroundColor: THEME.colors.errorBg, borderColor: '#FECACA' },
+                    ]}
+                    onPress={() => setTodoFilter(c.k)}
+                  >
+                    <Text
+                      style={[
+                        styles.chipText,
+                        act && styles.chipTextActive,
+                        isRed && { color: THEME.colors.error, fontWeight: '700' },
+                      ]}
+                    >
+                      {isZh ? `${c.zh} (${c.count})` : `${c.ru} (${c.count})`}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
 
-        {filteredFeed.length === 0 ? (
+            {/* Completed Restore Bar */}
+            {doneIds.length > 0 && (
+              <View style={styles.doneBanner}>
+                <Text style={styles.doneBannerText}>
+                  {isZh ? `已标为完成：${doneIds.length} 项` : `Отмечено выполненными: ${doneIds.length}`}
+                </Text>
+                <Pressable onPress={() => setDoneIds([])}>
+                  <Text style={styles.restoreLink}>{isZh ? '全部恢复' : 'Восстановить'}</Text>
+                </Pressable>
+              </View>
+            )}
+
+            {/* Actionable To-Do Cards */}
+            {filteredTodos.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <Text style={styles.emptyText}>
+                  {isZh ? '🎉 当前分类待办已全部清零！' : '🎉 Все задачи в этой категории выполнены!'}
+                </Text>
+              </View>
+            ) : (
+              filteredTodos.map((item) => (
+                <View
+                  key={item.id}
+                  style={[
+                    styles.taskCard,
+                    {
+                      borderLeftWidth: 4,
+                      borderLeftColor: item.urgent
+                        ? THEME.colors.error
+                        : item.category === 'finance'
+                        ? THEME.colors.warning
+                        : THEME.colors.primary,
+                    },
+                  ]}
+                >
+                  <View style={styles.rowBetween}>
+                    <StatusPill label={item.badgeLabel} variant={item.badgeVariant} />
+                    <Pressable style={styles.doneChip} onPress={() => markDone(item.id)}>
+                      <Text style={styles.doneChipText}>✓ {isZh ? '已办' : 'Готово'}</Text>
+                    </Pressable>
+                  </View>
+                  <Text style={styles.taskTitle}>{item.title}</Text>
+                  <Text style={styles.taskMeta}>{item.meta}</Text>
+                  <View style={styles.cardFooter}>
+                    <Pressable
+                      style={styles.goBtn}
+                      onPress={() => navigation.navigate(item.targetRoute, item.targetParams)}
+                    >
+                      <Text style={styles.goBtnText}>{isZh ? '立即处理 →' : 'Перейти к задаче →'}</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ))
+            )}
+          </>
+        ) : liveEvents.length === 0 ? (
           <View style={styles.emptyCard}>
             <Text style={styles.emptyText}>
-              {isZh ? '当前分类暂无待办或动态，下拉可刷新最新数据' : 'В этой категории пока нет событий. Потяните вниз для обновления.'}
+              {isZh ? '暂无服务端实时动态，下拉页面可刷新最新记录' : 'Нет свежих событий с сервера. Потяните вниз для обновления.'}
             </Text>
           </View>
         ) : (
-          filteredFeed.map((item) => (
-            <Pressable
-              key={item.id}
-              style={[styles.taskCard, item.overdue && { borderLeftColor: THEME.colors.error, borderLeftWidth: 4 }]}
-              onPress={() => navigation.navigate(item.targetRoute)}
-            >
-              <View style={styles.rowBetween}>
-                <StatusPill label={item.badgeLabel} variant={item.badgeVariant} />
-                <Text style={styles.openText}>{isZh ? '立即处理 →' : 'Открыть →'}</Text>
-              </View>
-              <Text style={styles.taskTitle}>{item.title}</Text>
-              {Boolean(item.meta) && <Text style={styles.taskMeta}>{item.meta}</Text>}
-            </Pressable>
-          ))
+          liveEvents.map((ev, idx) => {
+            const badge = badgeForEvent(ev.eventType, isZh);
+            return (
+              <Pressable
+                key={`ev-${idx}-${ev.orderNumber}`}
+                style={styles.taskCard}
+                onPress={() => navigation.navigate(routeForEvent(ev.eventType))}
+              >
+                <View style={styles.rowBetween}>
+                  <StatusPill label={badge.label} variant={badge.variant} />
+                  <Text style={styles.openText}>{ev.timestamp || (isZh ? '查看 →' : 'Открыть →')}</Text>
+                </View>
+                <Text style={styles.taskTitle}>{isZh ? ev.titleZh : ev.titleRu}</Text>
+                <Text style={styles.taskMeta}>
+                  {[ev.orderNumber, ev.actorName].filter(Boolean).join(' · ')}
+                </Text>
+              </Pressable>
+            );
+          })
         )}
       </ScrollView>
     </SafeAreaView>
@@ -424,14 +632,43 @@ const styles = StyleSheet.create({
   quickIconBox: { width: 34, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   quickIcon: { fontSize: 15, fontWeight: '800', color: THEME.colors.text },
   quickLabel: { fontSize: 11, fontWeight: '700', color: THEME.colors.text },
+  sectionSwitch: {
+    flexDirection: 'row',
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 11,
+    padding: 3,
+    gap: 4,
+  },
+  segBtn: { flex: 1, paddingVertical: 8, borderRadius: 8, alignItems: 'center' },
+  segBtnActive: { backgroundColor: THEME.colors.primary },
+  segText: { fontSize: 12.5, fontWeight: '700', color: THEME.colors.textSecondary },
+  segTextActive: { color: '#FFFFFF' },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  sectionTitle: { fontSize: 15, fontWeight: '800', color: THEME.colors.text },
-  moreLink: { fontSize: 12, fontWeight: '700', color: THEME.colors.primary },
   chipRow: { gap: 8 },
-  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.border },
+  chip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
   chipActive: { backgroundColor: THEME.colors.primary, borderColor: THEME.colors.primary },
   chipText: { fontSize: 12, fontWeight: '600', color: THEME.colors.textSecondary },
   chipTextActive: { color: '#FFFFFF' },
+  doneBanner: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: THEME.colors.successBg,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  doneBannerText: { fontSize: 12, fontWeight: '600', color: THEME.colors.success },
+  restoreLink: { fontSize: 12, fontWeight: '800', color: THEME.colors.primary },
   emptyCard: {
     backgroundColor: THEME.colors.surface,
     borderWidth: 1,
@@ -449,7 +686,24 @@ const styles = StyleSheet.create({
     padding: 13,
     gap: 6,
   },
-  openText: { fontSize: 12, fontWeight: '700', color: THEME.colors.primary },
+  doneChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: THEME.colors.background,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  doneChipText: { fontSize: 11, fontWeight: '700', color: THEME.colors.textSecondary },
+  openText: { fontSize: 11.5, fontWeight: '700', color: THEME.colors.textSecondary },
   taskTitle: { fontSize: 14, fontWeight: '700', color: THEME.colors.text },
   taskMeta: { fontSize: 11.5, color: THEME.colors.textSecondary },
+  cardFooter: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 2 },
+  goBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: THEME.colors.highlightBg,
+  },
+  goBtnText: { fontSize: 12, fontWeight: '800', color: THEME.colors.primary },
 });
