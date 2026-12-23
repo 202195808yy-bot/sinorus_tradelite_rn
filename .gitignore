@@ -1,0 +1,56 @@
+# Dependencies
+node_modules/
+
+# Expo & Metro
+.expo/
+.expo-shared/
+dist/
+web-build/
+expo-env.d.ts
+.metro-health-check*
+
+# TypeScript & Build caches
+*.tsbuildinfo
+.cache/
+coverage/
+
+# Native build artifacts (if prebuild is run)
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.apk
+*.aab
+*.ipa
+
+# Environment variables & local secrets
+.env
+.env.local
+.env.*.local
+
+# Logs
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+pnpm-debug.log*
+*.log
+
+# Local archives & backups
+*.7z
+*.zip
+*.tar.gz
+
+# macOS / Windows OS metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
+ehthumbs.db
+
+# Editors & IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
