@@ -1,13 +1,17 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
 
-export const DEFAULT_SERVER_URL = 'http://192.168.0.1:8000';
+export const DEFAULT_SERVER_URL = 'https://sinorus-tradelite-web-849136206213.europe-west1.run.app';
 
 let currentServerUrl = DEFAULT_SERVER_URL;
 let accessToken: string | null = null;
 let refreshToken: string | null = null;
 
 export function setServerBaseUrl(url: string) {
-  const clean = url.trim().replace(/\/+$/, '');
+  let clean = url.trim().replace(/\/+$/, '');
+  if (clean && !/^https?:\/\//i.test(clean)) {
+    clean = `https://${clean}`;
+  }
+  clean = clean.replace(/\/api\/v1$/i, '');
   currentServerUrl = clean || DEFAULT_SERVER_URL;
   apiClient.defaults.baseURL = `${currentServerUrl}/api/v1`;
 }

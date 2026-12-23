@@ -26,28 +26,38 @@ export const tradeApi = {
   async checkHealth(): Promise<{ online: boolean; latencyMs: number; version?: string }> {
     const t0 = Date.now();
     try {
-      const res = await apiClient.get('/health/', { timeout: 3500 });
+      const res = await apiClient.get('/health/', { timeout: 8000 });
       return { online: res.data?.status === 'ok', latencyMs: Date.now() - t0, version: res.data?.version };
     } catch {
       return { online: false, latencyMs: Date.now() - t0 };
     }
   },
 
-  async login(login: string, password: string): Promise<LoginResponse> {
-    const res = await apiClient.post<LoginResponse>('/auth/login/', { login, password });
+  async login(username: string, password: string): Promise<LoginResponse> {
+    const res = await apiClient.post<LoginResponse>('/auth/login/', {
+      username,
+      password,
+      platform: 'react-native',
+      app_version: '2.2.0',
+    });
     if (res.data?.access) {
       setAuthTokens(res.data.access, res.data.refresh || null);
     }
     return res.data;
   },
 
-  async requestOtp(login: string) {
-    const res = await apiClient.post('/auth/otp/request/', { login });
+  async requestOtp(username: string) {
+    const res = await apiClient.post('/auth/otp/request/', { username });
     return res.data;
   },
 
-  async verifyOtp(login: string, code: string): Promise<LoginResponse> {
-    const res = await apiClient.post<LoginResponse>('/auth/otp/verify/', { login, code });
+  async verifyOtp(username: string, otpCode: string): Promise<LoginResponse> {
+    const res = await apiClient.post<LoginResponse>('/auth/otp/verify/', {
+      username,
+      otp_code: otpCode,
+      platform: 'react-native',
+      app_version: '2.2.0',
+    });
     if (res.data?.access) {
       setAuthTokens(res.data.access, res.data.refresh || null);
     }
