@@ -67,7 +67,7 @@ export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ n
         senderRu: 'Я (Закупщик R1)',
         zh: clean,
         ru: `[Автоперевод RU] ${clean}`,
-        time: 'Now',
+        time: isZh ? '刚刚' : 'Сейчас',
       },
     ]);
     setDraft('');
@@ -84,7 +84,9 @@ export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ n
       <Pressable style={styles.orderStrip} onPress={() => navigation.navigate('OrderDetail', { orderNo })}>
         <Text style={styles.orderStripText}>📦 {orderNo} · ¥ 82,300 · 🚂 {isZh ? '铁路 CIF' : 'Ж/Д CIF'}</Text>
         <Pressable onPress={() => setShowTrans((v) => !v)}>
-          <Text style={styles.transToggle}>{showTrans ? '🌐 RU↔ZH ON' : '🌐 OFF'}</Text>
+          <Text style={styles.transToggle}>
+            {isZh ? (showTrans ? '🌐 互译开' : '🌐 互译关') : showTrans ? '🌐 Перевод вкл.' : '🌐 Выкл.'}
+          </Text>
         </Pressable>
       </Pressable>
 

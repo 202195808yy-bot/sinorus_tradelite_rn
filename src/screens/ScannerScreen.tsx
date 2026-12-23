@@ -51,7 +51,7 @@ export const ScannerScreen: React.FC = () => {
                 id: `scan_${Date.now()}`,
                 op: 'INSERT · tracking_events',
                 orderNo: 'TR-2026-0402',
-                time: 'Now',
+                time: isZh ? '刚刚' : 'Сейчас',
                 status: 'pending',
                 titleZh: `扫码绑定批次 (${code})`,
                 titleRu: `Привязка кода (${code})`,

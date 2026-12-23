@@ -44,7 +44,7 @@ export const ShipmentDispatchScreen: React.FC<{ navigation: any }> = ({ navigati
       id: `s-${Date.now()}`,
       op: 'INSERT · shipments',
       orderNo: 'TR-2026-0418',
-      time: 'Now',
+      time: isZh ? '刚刚' : 'Сейчас',
       status: 'pending',
       titleZh: `批次发运 (${meta.icon} ${meta.zh}) · ${docRef}`,
       titleRu: `Отгрузка (${meta.icon} ${meta.ru}) · ${docRef}`,

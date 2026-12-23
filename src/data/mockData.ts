@@ -564,7 +564,7 @@ export const MOCK_THREADS: ChatThread[] = [
     partnerRu: 'Хуачуан Электроникс (R2)',
     lastMsgZh: '已提交工业传感器空运报价 (DDP 莫斯科 SVO)',
     lastMsgRu: 'Отправлен оффер на датчики (Авиа DDP Москва)',
-    time: '昨天',
+    time: '11-16',
     unread: 0,
   },
   {

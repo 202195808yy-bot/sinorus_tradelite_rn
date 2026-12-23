@@ -90,10 +90,13 @@ export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
               onPress={async () => {
                 updateServerUrl(urlDraft);
                 const ok = await pingServer();
-                Alert.alert(ok ? 'API Online' : 'API Offline', `${urlDraft}/api/v1/health/`);
+                Alert.alert(
+                  ok ? (isZh ? '后端在线' : 'Сервер онлайн') : isZh ? '后端未连接' : 'Сервер недоступен',
+                  `${urlDraft}/api/v1/health/`
+                );
               }}
             >
-              <Text style={{ color: '#FFF', fontSize: 12, fontWeight: '700' }}>{isZh ? '检测' : 'Ping'}</Text>
+              <Text style={{ color: '#FFF', fontSize: 12, fontWeight: '700' }}>{isZh ? '检测' : 'Проверить'}</Text>
             </Pressable>
           </View>
           <Text style={{ fontSize: 11, color: apiOnline ? THEME.colors.success : THEME.colors.warning }}>

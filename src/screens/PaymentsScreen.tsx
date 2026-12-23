@@ -41,7 +41,7 @@ export const PaymentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
           <View style={styles.kpiCard}>
             <Text style={styles.kpiLabel}>{isZh ? '2026 累计已结清' : 'Оплачено за 2026'}</Text>
             <Text style={[styles.kpiVal, { color: THEME.colors.success }]}>¥ 1 180 000</Text>
-            <Text style={styles.kpiSub}>≈ 1 557 万 ₽</Text>
+            <Text style={styles.kpiSub}>{isZh ? '≈ 1 557 万 ₽' : '≈ 15,57 млн ₽'}</Text>
           </View>
           <View style={[styles.kpiCard, { borderColor: '#FDE68A' }]}>
             <Text style={[styles.kpiLabel, { color: THEME.colors.warning }]}>{isZh ? '待付款 / 待核销' : 'Ожидает сверки'}</Text>

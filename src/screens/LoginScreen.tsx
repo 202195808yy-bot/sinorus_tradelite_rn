@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useApp } from '../context/AppContext';
+import { localizeApiMessage } from '../i18n/translations';
 import { DEFAULT_SERVER_URL } from '../services/apiClient';
 import { tradeApi } from '../services/tradeApi';
 import { THEME } from '../theme/theme';
@@ -27,8 +28,8 @@ const DEMO_ACCOUNTS: { role: UserRole; email: string; zh: string; ru: string; co
 ];
 
 const SERVER_PRESETS = [
-  { labelZh: '☁ Cloud Run 线上', labelRu: '☁ Cloud Run', url: DEFAULT_SERVER_URL },
-  { labelZh: '💻 本地局域网', labelRu: '💻 LAN 108', url: 'http://192.168.0.108:8000' },
+  { labelZh: '☁ 云端线上', labelRu: '☁ Облако', url: DEFAULT_SERVER_URL },
+  { labelZh: '💻 本地局域网', labelRu: '💻 Локальная сеть', url: 'http://192.168.0.108:8000' },
   { labelZh: '📱 模拟器', labelRu: '📱 Эмулятор', url: 'http://10.0.2.2:8000' },
 ];
 
@@ -118,17 +119,7 @@ export const LoginScreen: React.FC = () => {
 
     if (!res.ok) {
       if (res.errorKind === 'auth') {
-        const msg =
-          res.errorMessage === 'INVALID_CREDENTIALS'
-            ? isZh
-              ? '账号或密码错误，请核对后重试（拒绝登录）'
-              : 'Неверный логин или пароль. Вход отклонён.'
-            : res.errorMessage === 'INVALID_OTP'
-            ? isZh
-              ? '一次性验证码错误或已过期，请重新获取'
-              : 'Неверный или просроченный код OTP.'
-            : res.errorMessage || (isZh ? '身份认证失败，请重试' : 'Ошибка авторизации');
-        setErrorMsg(msg);
+        setErrorMsg(localizeApiMessage(res.errorMessage || 'INVALID_CREDENTIALS', lang));
       } else {
         setErrorMsg(
           isZh
@@ -301,7 +292,9 @@ export const LoginScreen: React.FC = () => {
                     onPress={handleRequestOtp}
                   >
                     <Text style={styles.otpBtnText}>
-                      {otpCooldown > 0 ? `${otpCooldown}s` : isZh ? '获取验证码' : 'Получить'}
+                      {otpCooldown > 0
+                        ? isZh ? `${otpCooldown} 秒` : `${otpCooldown} с`
+                        : isZh ? '获取验证码' : 'Получить'}
                     </Text>
                   </Pressable>
                 </View>
@@ -404,7 +397,7 @@ export const LoginScreen: React.FC = () => {
                     {pinging ? (
                       <ActivityIndicator size="small" color={THEME.colors.primary} />
                     ) : (
-                      <Text style={styles.pingText}>Ping</Text>
+                      <Text style={styles.pingText}>{isZh ? '检测' : 'Проверить'}</Text>
                     )}
                   </Pressable>
                 </View>

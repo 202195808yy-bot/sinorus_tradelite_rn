@@ -60,7 +60,7 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
           <Pressable style={[styles.kpiCard, { borderColor: '#FDE68A' }]} onPress={() => navigation.navigate('Payments')}>
             <Text style={[styles.kpiVal, { color: THEME.colors.warning }]}>¥ 86.4K</Text>
             <Text style={styles.kpiLabel}>{isZh ? '待付款金额' : 'К оплате'}</Text>
-            <Text style={[styles.kpiSub, { color: THEME.colors.warning }]}>≈ 114 万 ₽</Text>
+            <Text style={[styles.kpiSub, { color: THEME.colors.warning }]}>{isZh ? '≈ 114 万 ₽' : '≈ 1,14 млн ₽'}</Text>
           </Pressable>
           <Pressable style={[styles.kpiCard, { borderColor: '#FECACA' }]} onPress={() => navigation.navigate('Incidents')}>
             <Text style={[styles.kpiVal, { color: THEME.colors.error }]}>5</Text>
