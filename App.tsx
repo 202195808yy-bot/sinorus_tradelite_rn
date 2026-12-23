@@ -13,11 +13,15 @@ function Bootstrapper() {
 
   useEffect(() => {
     (async () => {
-      const res = await dispatch(hydrateSessionThunk()).unwrap();
-      await dispatch(hydrateSyncQueueThunk());
-      if (res.hasToken) {
-        dispatch(pingServerThunk());
-        dispatch(refreshLiveDataThunk());
+      try {
+        const res = await dispatch(hydrateSessionThunk()).unwrap();
+        await dispatch(hydrateSyncQueueThunk());
+        if (res.hasToken) {
+          dispatch(pingServerThunk());
+          dispatch(refreshLiveDataThunk());
+        }
+      } catch {
+        // Ignore hydration errors on cold start
       }
     })();
   }, [dispatch]);

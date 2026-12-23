@@ -1,4 +1,3 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { Lang, SyncOperation } from '../types/models';
 
@@ -11,76 +10,91 @@ const KEYS = {
   SYNC_QUEUE: 'sinorus_sync_queue',
 };
 
-async function secureSet(key: string, val: string) {
+// In-memory fallback so storage never crashes in Expo Go / Web / Simulator
+const memStore = new Map<string, string>();
+
+async function safeSet(key: string, val: string) {
+  memStore.set(key, val);
   try {
     await SecureStore.setItemAsync(key, val);
   } catch {
-    await AsyncStorage.setItem(key, val);
+    // Fallback silently to in-memory store when native SecureStore is unavailable
   }
 }
 
-async function secureGet(key: string): Promise<string | null> {
+async function safeGet(key: string): Promise<string | null> {
   try {
-    return await SecureStore.getItemAsync(key);
+    const val = await SecureStore.getItemAsync(key);
+    if (val !== null) {
+      memStore.set(key, val);
+      return val;
+    }
   } catch {
-    return await AsyncStorage.getItem(key);
+    // Fallback to in-memory store
   }
+  return memStore.get(key) ?? null;
 }
 
-async function secureDelete(key: string) {
+async function safeDelete(key: string) {
+  memStore.delete(key);
   try {
     await SecureStore.deleteItemAsync(key);
   } catch {
-    await AsyncStorage.removeItem(key);
+    // Ignore
   }
 }
 
 export const storage = {
   async saveTokens(access: string, refresh?: string | null) {
-    await secureSet(KEYS.ACCESS, access);
-    if (refresh) await secureSet(KEYS.REFRESH, refresh);
+    await safeSet(KEYS.ACCESS, access);
+    if (refresh) await safeSet(KEYS.REFRESH, refresh);
   },
 
   async loadTokens(): Promise<{ access: string | null; refresh: string | null }> {
-    const [access, refresh] = await Promise.all([secureGet(KEYS.ACCESS), secureGet(KEYS.REFRESH)]);
+    const [access, refresh] = await Promise.all([safeGet(KEYS.ACCESS), safeGet(KEYS.REFRESH)]);
     return { access, refresh };
   },
 
   async clearTokens() {
-    await Promise.all([secureDelete(KEYS.ACCESS), secureDelete(KEYS.REFRESH)]);
+    await Promise.all([safeDelete(KEYS.ACCESS), safeDelete(KEYS.REFRESH)]);
   },
 
   async saveServerUrl(url: string) {
-    await AsyncStorage.setItem(KEYS.SERVER_URL, url);
+    await safeSet(KEYS.SERVER_URL, url);
   },
 
   async loadServerUrl(): Promise<string | null> {
-    return await AsyncStorage.getItem(KEYS.SERVER_URL);
+    return await safeGet(KEYS.SERVER_URL);
   },
 
   async saveLang(lang: Lang) {
-    await AsyncStorage.setItem(KEYS.LANG, lang);
+    await safeSet(KEYS.LANG, lang);
   },
 
   async loadLang(): Promise<Lang | null> {
-    const val = await AsyncStorage.getItem(KEYS.LANG);
+    const val = await safeGet(KEYS.LANG);
     return val === 'zh' || val === 'ru' ? val : null;
   },
 
   async saveUserName(name: string) {
-    await AsyncStorage.setItem(KEYS.USER_NAME, name);
+    await safeSet(KEYS.USER_NAME, name);
   },
 
   async loadUserName(): Promise<string | null> {
-    return await AsyncStorage.getItem(KEYS.USER_NAME);
+    return await safeGet(KEYS.USER_NAME);
   },
 
   async saveSyncQueue(queue: SyncOperation[]) {
-    await AsyncStorage.setItem(KEYS.SYNC_QUEUE, JSON.stringify(queue));
+    const serialized = JSON.stringify(queue);
+    if (serialized.length < 1900) {
+      await safeSet(KEYS.SYNC_QUEUE, serialized);
+    } else {
+      memStore.set(KEYS.SYNC_QUEUE, serialized);
+    }
   },
 
   async loadSyncQueue(): Promise<SyncOperation[] | null> {
-    const raw = await AsyncStorage.getItem(KEYS.SYNC_QUEUE);
+    const raw = await safeGet(KEYS.SYNC_QUEUE);
     if (!raw) return null;
     try {
       const parsed = JSON.parse(raw);
