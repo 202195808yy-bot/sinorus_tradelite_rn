@@ -24,9 +24,11 @@ import { UserRole } from '../types/models';
 const DEMO_ACCOUNTS: { role: UserRole; email: string; zh: string; ru: string; color: string; bg: string }[] = [
   { role: 'R1_BUYER', email: 'buyer_ivan@tradelite.local', zh: 'R1 采购商', ru: 'R1 Закупщик', color: THEME.colors.primary, bg: THEME.colors.highlightBg },
   { role: 'R2_SUPPLIER', email: 'supplier_li@tradelite.local', zh: 'R2 供应商', ru: 'R2 Поставщик', color: THEME.colors.success, bg: THEME.colors.successBg },
-  { role: 'R3_LOGISTICS', email: 'logistics@tradelite.local', zh: 'R3 物流商', ru: 'R3 Логист', color: THEME.colors.rail, bg: THEME.colors.railBg },
-  { role: 'R4_CUSTOMS', email: 'customs@tradelite.local', zh: 'R4 报关', ru: 'R4 Таможня', color: THEME.colors.air, bg: THEME.colors.airBg },
-  { role: 'R5_FINANCE', email: 'finance@tradelite.local', zh: 'R5 财务', ru: 'R5 Финансы', color: THEME.colors.warning, bg: THEME.colors.warningBg },
+  { role: 'R3_LOGISTICS', email: 'logistics_sergey@tradelite.local', zh: 'R3 物流商', ru: 'R3 Логист', color: THEME.colors.rail, bg: THEME.colors.railBg },
+  { role: 'R4_CUSTOMS', email: 'customs_elena@tradelite.local', zh: 'R4 报关员', ru: 'R4 Таможня', color: THEME.colors.air, bg: THEME.colors.airBg },
+  { role: 'R5_FINANCE', email: 'finance_olga@tradelite.local', zh: 'R5 俄方财务', ru: 'R5 Финансы (РФ)', color: THEME.colors.warning, bg: THEME.colors.warningBg },
+  { role: 'R5_FINANCE', email: 'finance_zhou@tradelite.local', zh: 'R5 中方财务(多组织)', ru: 'R5 Финансы (КНР)', color: THEME.colors.warning, bg: THEME.colors.warningBg },
+  { role: 'R6_ADMIN', email: 'admin_yao@tradelite.local', zh: 'R6 管理员', ru: 'R6 Админ', color: THEME.colors.error, bg: THEME.colors.errorBg },
 ];
 
 const SERVER_PRESETS = [
@@ -453,10 +455,10 @@ export const LoginScreen: React.FC = () => {
             </Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.roleRow}>
               {DEMO_ACCOUNTS.map((acc) => {
-                const act = role === acc.role;
+                const act = email.trim().toLowerCase() === acc.email;
                 return (
                   <Pressable
-                    key={acc.role}
+                    key={acc.email}
                     style={[
                       styles.roleChip,
                       { backgroundColor: acc.bg, borderColor: act ? acc.color : 'transparent' },
