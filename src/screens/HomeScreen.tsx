@@ -4,12 +4,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
-import { getRoleLabel } from '../i18n/translations';
+import { getRoleLabel, localizeApiMessage } from '../i18n/translations';
 import { THEME } from '../theme/theme';
 import { TodoCategoryKey, UserRole } from '../types/models';
 import { buildCategorizedTodos } from '../utils/todoBuilder';
 
 type TodoCategory = 'all' | TodoCategoryKey;
+type FeedCategory = 'all' | 'stage' | 'tracking' | 'document' | 'payment' | 'other';
 
 interface QuickActionDef {
   ic: string;
@@ -111,34 +112,66 @@ function formatCompactRub(amountRub: number, isZh: boolean): string {
   return `≈ ${Math.round(amountRub).toLocaleString('en-US')} ₽`;
 }
 
-function routeForEvent(eventType: string): string {
+function classifyFeedEvent(eventType: string): Exclude<FeedCategory, 'all'> {
   const t = eventType.toLowerCase();
-  if (t.includes('rfq') || t.includes('offer') || t.includes('quote')) return 'CompareOffers';
-  if (t.includes('ship') || t.includes('track')) return 'Tracking';
-  if (t.includes('pay') || t.includes('invoice')) return 'Payments';
-  if (t.includes('doc')) return 'Documents';
-  if (t.includes('incident')) return 'Incidents';
-  return 'OrdersTab';
+  if (t.includes('stage') || t === 'order') return 'stage';
+  if (t.includes('track') || t.includes('ship') || t.includes('logistics')) return 'tracking';
+  if (t.includes('doc')) return 'document';
+  if (t.includes('pay') || t.includes('invoice')) return 'payment';
+  return 'other';
 }
 
-function badgeForEvent(eventType: string, isZh: boolean): { label: string; variant: 'primary' | 'success' | 'warning' | 'error' } {
+function formatEventTime(raw: string, isZh: boolean): string {
+  const s = (raw || '').trim();
+  if (!s) return isZh ? '刚刚' : 'Только что';
+  const d = new Date(s);
+  if (Number.isNaN(d.getTime())) return s;
+  const diffMin = Math.floor((Date.now() - d.getTime()) / 60000);
+  if (diffMin >= 0 && diffMin < 1) return isZh ? '刚刚' : 'Только что';
+  if (diffMin >= 1 && diffMin < 60) return isZh ? `${diffMin} 分钟前` : `${diffMin} мин. назад`;
+  if (diffMin >= 60 && diffMin < 1440) {
+    const h = Math.floor(diffMin / 60);
+    return isZh ? `${h} 小时前` : `${h} ч. назад`;
+  }
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  return isZh ? `${mm}-${dd} ${hh}:${mi}` : `${dd}.${mm} ${hh}:${mi}`;
+}
+
+function routeForEvent(eventType: string, orderNumber?: string): { route: string; params?: Record<string, any> } {
+  const t = eventType.toLowerCase();
+  if (t.includes('rfq') || t.includes('offer') || t.includes('quote')) return { route: 'CompareOffers' };
+  if (t.includes('ship') || t.includes('track')) return { route: 'Tracking' };
+  if (t.includes('pay') || t.includes('invoice')) return { route: 'Payments' };
+  if (t.includes('doc')) return { route: 'Documents' };
+  if (t.includes('incident')) return { route: 'Incidents' };
+  if (orderNumber) return { route: 'OrderDetail', params: { orderNo: orderNumber } };
+  return { route: 'OrdersTab' };
+}
+
+function badgeForEvent(
+  eventType: string,
+  isZh: boolean
+): { label: string; icon: string; color: string; variant: 'primary' | 'success' | 'warning' | 'error' } {
   const t = eventType.toLowerCase();
   if (t.includes('incident') || t.includes('overdue')) {
-    return { label: isZh ? '异常预警' : 'Инцидент', variant: 'error' };
+    return { label: isZh ? '异常预警' : 'Инцидент', icon: '⚠', color: THEME.colors.error, variant: 'error' };
   }
   if (t.includes('pay') || t.includes('invoice')) {
-    return { label: isZh ? '跨境结算' : 'Оплата', variant: 'warning' };
+    return { label: isZh ? '跨境结算' : 'Оплата', icon: '💳', color: THEME.colors.warning, variant: 'warning' };
   }
   if (t.includes('ship') || t.includes('track')) {
-    return { label: isZh ? '物流发运' : 'Логистика', variant: 'success' };
+    return { label: isZh ? '物流轨迹' : 'Логистика', icon: '🚛', color: THEME.colors.success, variant: 'success' };
   }
   if (t.includes('doc')) {
-    return { label: isZh ? '报关单证' : 'Документ', variant: 'primary' };
+    return { label: isZh ? '报关单证' : 'Документ', icon: '▤', color: THEME.colors.rail, variant: 'primary' };
   }
   if (t.includes('rfq') || t.includes('offer')) {
-    return { label: isZh ? '询报价' : 'RFQ / КП', variant: 'primary' };
+    return { label: isZh ? '询报价' : 'RFQ / КП', icon: '📋', color: THEME.colors.primary, variant: 'primary' };
   }
-  return { label: isZh ? '订单动态' : 'Заказ', variant: 'primary' };
+  return { label: isZh ? '订单阶段' : 'Этап заказа', icon: '📦', color: THEME.colors.primary, variant: 'primary' };
 }
 
 export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
@@ -166,6 +199,7 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const isZh = lang === 'zh';
   const [sectionTab, setSectionTab] = useState<'todo' | 'feed'>('todo');
   const [todoFilter, setTodoFilter] = useState<TodoCategory>('all');
+  const [feedFilter, setFeedFilter] = useState<FeedCategory>('all');
 
   const pendingSync = syncQueue.filter((s) => s.status !== 'applied').length;
   const quickActions = useMemo(() => getQuickActionsForRole(role, pendingSync), [role, pendingSync]);
@@ -227,7 +261,52 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     { k: 'finance', zh: '跨境结算', ru: 'Оплаты', count: activeTodos.filter((t) => t.category === 'finance').length },
   ];
 
-  const liveEvents = dashboard?.recentEvents ?? [];
+  const rawLiveEvents = dashboard?.recentEvents ?? [];
+  const hasServerEvents = rawLiveEvents.length > 0;
+  const liveEvents = useMemo(() => {
+    if (hasServerEvents) return rawLiveEvents;
+    // Offline fallback timeline derived from local Redux state
+    return [
+      ...incidents.slice(0, 2).map((inc) => ({
+        eventType: 'incident',
+        orderNumber: inc.orderNo,
+        titleZh: `登记履约异常：${inc.titleZh}`,
+        titleRu: `Зарегистрирован инцидент: ${inc.titleRu}`,
+        actorName: isZh ? inc.reporterZh : inc.reporterRu,
+        timestamp: inc.time,
+      })),
+      ...payments.slice(0, 2).map((p) => ({
+        eventType: 'payment',
+        orderNumber: p.orderNo,
+        titleZh: `结算单 ${p.number}（${formatCompactCny(p.amountCny, true)}）`,
+        titleRu: `Счёт ${p.number} (${formatCompactCny(p.amountCny, false)})`,
+        actorName: isZh ? p.counterpartyZh : p.counterpartyRu,
+        timestamp: isZh ? '今日' : 'Сегодня',
+      })),
+      ...orders.slice(0, 2).map((o) => ({
+        eventType: 'stage',
+        orderNumber: o.number,
+        titleZh: `订单「${o.titleZh}」推进至第 ${o.stageCurrent}/${o.stageTotal} 阶段`,
+        titleRu: `Заказ «${o.titleRu}»: этап ${o.stageCurrent}/${o.stageTotal}`,
+        actorName: isZh ? o.supplierZh : o.supplierRu,
+        timestamp: o.eta,
+      })),
+    ];
+  }, [hasServerEvents, rawLiveEvents, incidents, payments, orders, isZh]);
+
+  const filteredEvents = useMemo(
+    () => liveEvents.filter((ev) => feedFilter === 'all' || classifyFeedEvent(ev.eventType) === feedFilter),
+    [liveEvents, feedFilter]
+  );
+
+  const feedChips: { k: FeedCategory; zh: string; ru: string; count: number }[] = [
+    { k: 'all', zh: '全部', ru: 'Все', count: liveEvents.length },
+    { k: 'stage', zh: '订单阶段', ru: 'Этапы', count: liveEvents.filter((e) => classifyFeedEvent(e.eventType) === 'stage').length },
+    { k: 'tracking', zh: '物流轨迹', ru: 'Логистика', count: liveEvents.filter((e) => classifyFeedEvent(e.eventType) === 'tracking').length },
+    { k: 'document', zh: '报关单证', ru: 'Документы', count: liveEvents.filter((e) => classifyFeedEvent(e.eventType) === 'document').length },
+    { k: 'payment', zh: '跨境结算', ru: 'Оплаты', count: liveEvents.filter((e) => classifyFeedEvent(e.eventType) === 'payment').length },
+    { k: 'other', zh: '异常/询价', ru: 'Риски/RFQ', count: liveEvents.filter((e) => classifyFeedEvent(e.eventType) === 'other').length },
+  ];
   const attentionCount = Math.max(activeTodos.length, (dashboard?.attentionRequired ?? 0) - completedTodoIds.length);
   const urgentCount = activeTodos.filter((t) => t.urgent || t.category === 'overdue').length;
   const openRfqCount = dashboard?.openRequests ?? 1;
@@ -449,32 +528,77 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
               ))
             )}
           </>
-        ) : liveEvents.length === 0 ? (
-          <View style={styles.emptyCard}>
-            <Text style={styles.emptyText}>
-              {isZh ? '暂无服务端实时动态，下拉页面可刷新最新记录' : 'Нет свежих событий с сервера. Потяните вниз для обновления.'}
-            </Text>
-          </View>
         ) : (
-          liveEvents.map((ev, idx) => {
-            const badge = badgeForEvent(ev.eventType, isZh);
-            return (
-              <Pressable
-                key={`ev-${idx}-${ev.orderNumber}`}
-                style={styles.taskCard}
-                onPress={() => navigation.navigate(routeForEvent(ev.eventType))}
-              >
-                <View style={styles.rowBetween}>
-                  <StatusPill label={badge.label} variant={badge.variant} />
-                  <Text style={styles.openText}>{ev.timestamp || (isZh ? '查看 →' : 'Открыть →')}</Text>
-                </View>
-                <Text style={styles.taskTitle}>{isZh ? ev.titleZh : ev.titleRu}</Text>
-                <Text style={styles.taskMeta}>
-                  {[ev.orderNumber, ev.actorName].filter(Boolean).join(' · ')}
-                </Text>
+          <>
+            {/* Live Feed Source + Refresh Bar */}
+            <View style={styles.feedMetaBar}>
+              <Text style={styles.feedMetaText}>
+                {hasServerEvents
+                  ? isZh ? '● 实时同步自 Django 业务事件流' : '● Прямая лента событий Django API'
+                  : isZh ? '● 本地演示动态（连接后端后自动实时同步）' : '● Локальная демо-лента (офлайн)'}
+              </Text>
+              <Pressable onPress={refreshLiveData}>
+                <Text style={styles.restoreLink}>↻ {isZh ? '刷新' : 'Обновить'}</Text>
               </Pressable>
-            );
-          })
+            </View>
+
+            {/* 6 Feed Category Chips */}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+              {feedChips.map((c) => {
+                const act = feedFilter === c.k;
+                return (
+                  <Pressable key={c.k} style={[styles.chip, act && styles.chipActive]} onPress={() => setFeedFilter(c.k)}>
+                    <Text style={[styles.chipText, act && styles.chipTextActive]}>
+                      {isZh ? `${c.zh} (${c.count})` : `${c.ru} (${c.count})`}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            {filteredEvents.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <Text style={styles.emptyText}>
+                  {isZh ? '该分类暂无实时动态，下拉页面可刷新最新记录' : 'В этой категории пока нет событий.'}
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.timelineWrap}>
+                {filteredEvents.map((ev, idx) => {
+                  const badge = badgeForEvent(ev.eventType, isZh);
+                  const nav = routeForEvent(ev.eventType, ev.orderNumber);
+                  const actor = ev.actorName ? localizeApiMessage(ev.actorName, lang) : '';
+                  const isLast = idx === filteredEvents.length - 1;
+                  return (
+                    <View key={`ev-${idx}-${ev.orderNumber}-${ev.timestamp}`} style={styles.timelineRow}>
+                      <View style={styles.railCol}>
+                        <View style={[styles.railDot, { backgroundColor: badge.color }]}>
+                          <Text style={styles.railIcon}>{badge.icon}</Text>
+                        </View>
+                        {!isLast && <View style={styles.railLine} />}
+                      </View>
+                      <Pressable
+                        style={styles.timelineCard}
+                        onPress={() => navigation.navigate(nav.route, nav.params)}
+                      >
+                        <View style={styles.rowBetween}>
+                          <StatusPill label={badge.label} variant={badge.variant} />
+                          <Text style={styles.openText}>{formatEventTime(ev.timestamp, isZh)}</Text>
+                        </View>
+                        <Text style={styles.taskTitle}>{isZh ? ev.titleZh : ev.titleRu}</Text>
+                        <View style={styles.rowBetween}>
+                          <Text style={styles.taskMeta} numberOfLines={1}>
+                            {[ev.orderNumber, actor].filter(Boolean).join(' · ')}
+                          </Text>
+                          <Text style={styles.feedGoLink}>{isZh ? '详情 →' : 'Открыть →'}</Text>
+                        </View>
+                      </Pressable>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+          </>
         )}
       </ScrollView>
     </SafeAreaView>
@@ -609,4 +733,40 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.highlightBg,
   },
   goBtnText: { fontSize: 12, fontWeight: '800', color: THEME.colors.primary },
+  feedMetaBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  feedMetaText: { fontSize: 11.5, fontWeight: '600', color: THEME.colors.success, flex: 1 },
+  timelineWrap: { gap: 2 },
+  timelineRow: { flexDirection: 'row', gap: 10, alignItems: 'stretch' },
+  railCol: { width: 26, alignItems: 'center' },
+  railDot: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 6,
+  },
+  railIcon: { fontSize: 11 },
+  railLine: { width: 2, flex: 1, backgroundColor: THEME.colors.border, marginVertical: 3 },
+  timelineCard: {
+    flex: 1,
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 12,
+    padding: 12,
+    gap: 5,
+    marginBottom: 10,
+  },
+  feedGoLink: { fontSize: 11.5, fontWeight: '700', color: THEME.colors.primary },
 });
