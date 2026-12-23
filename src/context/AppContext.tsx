@@ -67,19 +67,41 @@ export function useApp() {
       const res = await dispatch(pingServerThunk()).unwrap();
       return res.online;
     },
-    loginWithApi: async (email: string, password: string): Promise<{ ok: boolean; mode: 'live' | 'offline' }> => {
-      const res = await dispatch(loginWithApiThunk({ email, password })).unwrap();
-      if (res.mode === 'live') {
-        dispatch(refreshLiveDataThunk());
+    loginWithApi: async (
+      email: string,
+      password: string
+    ): Promise<{ ok: boolean; mode?: 'live'; errorKind?: 'auth' | 'network'; errorMessage?: string }> => {
+      try {
+        const res = await dispatch(loginWithApiThunk({ email, password })).unwrap();
+        if (res.mode === 'live') {
+          dispatch(refreshLiveDataThunk());
+        }
+        return { ok: true, mode: 'live' };
+      } catch (err: any) {
+        return {
+          ok: false,
+          errorKind: err?.kind === 'auth' ? 'auth' : 'network',
+          errorMessage: err?.message || 'LOGIN_FAILED',
+        };
       }
-      return { ok: true, mode: res.mode };
     },
-    loginWithOtp: async (email: string, otpCode: string): Promise<{ ok: boolean; mode: 'live' | 'offline' }> => {
-      const res = await dispatch(loginWithOtpThunk({ email, otpCode })).unwrap();
-      if (res.mode === 'live') {
-        dispatch(refreshLiveDataThunk());
+    loginWithOtp: async (
+      email: string,
+      otpCode: string
+    ): Promise<{ ok: boolean; mode?: 'live'; errorKind?: 'auth' | 'network'; errorMessage?: string }> => {
+      try {
+        const res = await dispatch(loginWithOtpThunk({ email, otpCode })).unwrap();
+        if (res.mode === 'live') {
+          dispatch(refreshLiveDataThunk());
+        }
+        return { ok: true, mode: 'live' };
+      } catch (err: any) {
+        return {
+          ok: false,
+          errorKind: err?.kind === 'auth' ? 'auth' : 'network',
+          errorMessage: err?.message || 'OTP_FAILED',
+        };
       }
-      return { ok: true, mode: res.mode };
     },
     refreshLiveData: async () => {
       await dispatch(pingServerThunk());

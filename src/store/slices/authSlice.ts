@@ -51,28 +51,43 @@ export const pingServerThunk = createAsyncThunk('auth/pingServer', async () => {
 
 export const loginWithApiThunk = createAsyncThunk(
   'auth/loginWithApi',
-  async ({ email, password }: { email: string; password: string }) => {
+  async ({ email, password }: { email: string; password: string }, { rejectWithValue }) => {
     try {
       const data = await tradeApi.login(email, password);
       const fullName = data.user?.full_name || 'Иван Иванов';
       await storage.saveUserName(fullName);
       return { mode: 'live' as const, fullName };
-    } catch {
-      return { mode: 'offline' as const, fullName: 'Иван Иванов' };
+    } catch (err: any) {
+      if (err?.response) {
+        const status = err.response.status;
+        const detail =
+          err.response.data?.detail ||
+          err.response.data?.error ||
+          (status === 401 || status === 400
+            ? 'INVALID_CREDENTIALS'
+            : `HTTP_${status}`);
+        return rejectWithValue({ kind: 'auth' as const, status, message: String(detail) });
+      }
+      return rejectWithValue({ kind: 'network' as const, status: 0, message: 'NETWORK_UNREACHABLE' });
     }
   }
 );
 
 export const loginWithOtpThunk = createAsyncThunk(
   'auth/loginWithOtp',
-  async ({ email, otpCode }: { email: string; otpCode: string }) => {
+  async ({ email, otpCode }: { email: string; otpCode: string }, { rejectWithValue }) => {
     try {
       const data = await tradeApi.verifyOtp(email, otpCode);
       const fullName = data.user?.full_name || 'Иван Иванов';
       await storage.saveUserName(fullName);
       return { mode: 'live' as const, fullName };
-    } catch {
-      return { mode: 'offline' as const, fullName: 'Иван Иванов' };
+    } catch (err: any) {
+      if (err?.response) {
+        const status = err.response.status;
+        const detail = err.response.data?.detail || err.response.data?.error || 'INVALID_OTP';
+        return rejectWithValue({ kind: 'auth' as const, status, message: String(detail) });
+      }
+      return rejectWithValue({ kind: 'network' as const, status: 0, message: 'NETWORK_UNREACHABLE' });
     }
   }
 );

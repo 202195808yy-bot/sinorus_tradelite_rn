@@ -116,13 +116,36 @@ export const LoginScreen: React.FC = () => {
         : await loginWithOtp(cleanEmail, otpCode.trim());
     setLoading(false);
 
-    if (res.mode === 'offline') {
-      Alert.alert(
-        isZh ? '已进入离线演示模式' : 'Автономный / демо-режим',
-        isZh
-          ? `当前未连接至 ${urlInput}，已自动加载本地数据与离线队列。`
-          : `Сервер ${urlInput} недоступен — включён автономный режим.`
-      );
+    if (!res.ok) {
+      if (res.errorKind === 'auth') {
+        const msg =
+          res.errorMessage === 'INVALID_CREDENTIALS'
+            ? isZh
+              ? '账号或密码错误，请核对后重试（拒绝登录）'
+              : 'Неверный логин или пароль. Вход отклонён.'
+            : res.errorMessage === 'INVALID_OTP'
+            ? isZh
+              ? '一次性验证码错误或已过期，请重新获取'
+              : 'Неверный или просроченный код OTP.'
+            : res.errorMessage || (isZh ? '身份认证失败，请重试' : 'Ошибка авторизации');
+        setErrorMsg(msg);
+      } else {
+        setErrorMsg(
+          isZh
+            ? `无法连接服务器 (${urlInput})，请检查网络或切换离线模式`
+            : `Сервер ${urlInput} недоступен. Проверьте сеть.`
+        );
+        Alert.alert(
+          isZh ? '服务器暂不可达' : 'Сервер недоступен',
+          isZh
+            ? `无法连接到 ${urlInput}（非密码错误）。是否进入离线演示模式？`
+            : `Не удалось подключиться к ${urlInput}. Войти в автономный демо-режим?`,
+          [
+            { text: isZh ? '取消' : 'Отмена', style: 'cancel' },
+            { text: isZh ? '离线演示进入' : 'Офлайн-демо', onPress: () => setIsLoggedIn(true) },
+          ]
+        );
+      }
     }
   };
 
