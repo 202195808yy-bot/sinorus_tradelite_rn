@@ -179,36 +179,72 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
       }
     : null;
 
+  const openIncByOrder = new Map<string, number>();
+  if (Array.isArray(rawIncidents)) {
+    rawIncidents.forEach((inc: any) => {
+      if (inc.status !== 'resolved' && inc.order_number) {
+        openIncByOrder.set(inc.order_number, (openIncByOrder.get(inc.order_number) || 0) + 1);
+      }
+    });
+  }
+
+  const inferOrderCategory = (title: string, supplier: string): string => {
+    const s = `${title} ${supplier}`.toLowerCase();
+    if (s.includes('电子') || s.includes('芯片') || s.includes('电路') || s.includes('электрон') || s.includes('led')) {
+      return 'CAT-02';
+    }
+    if (s.includes('机械') || s.includes('轴承') || s.includes('机电') || s.includes('设备') || s.includes('подшип') || s.includes('машин')) {
+      return 'CAT-03';
+    }
+    if (s.includes('百货') || s.includes('家居') || s.includes('包装') || s.includes('日用') || s.includes('дом') || s.includes('товар')) {
+      return 'CAT-04';
+    }
+    return 'CAT-01';
+  };
+
   const mappedOrders: OrderItem[] | null =
     Array.isArray(rawOrders) && rawOrders.length > 0
-      ? rawOrders.map((o: any, idx: number) => ({
-          id: String(o.id ?? idx),
-          number: o.number || `TR-2026-0${idx + 1}`,
-          titleZh: o.request_title || o.number || '跨境采购订单',
-          titleRu: o.request_title_translated || o.request_title || o.number || 'Заказ',
-          qty: Number(o.request_qty || 1000),
-          unitZh: o.request_unit || '件',
-          unitRu: o.request_unit || 'шт.',
-          supplierZh: o.supplier_company_cn || o.supplier_company_ru || '供应商',
-          supplierRu: o.supplier_company_ru || o.supplier_company_cn || 'Поставщик',
-          amountCny: Number(o.total_amount || 0),
-          status:
-            o.status === 'delivered' || o.status === 'completed'
-              ? 'delivered'
-              : o.status === 'customs'
-              ? 'customs'
-              : o.status === 'disputed'
-              ? 'incident'
-              : 'in_transit',
-          mode: (o.transport_mode as TransportMode) || 'rail',
-          incoterms: (o.incoterms as any) || 'CIF',
-          categoryCode: 'CAT-01',
-          progress: o.status === 'completed' ? 1 : 0.6,
-          stageCurrent: 4,
-          stageTotal: 7,
-          incidentsCount: o.status === 'disputed' ? 1 : 0,
-          eta: o.created_at?.slice(0, 10) || '2026-12-30',
-        }))
+      ? rawOrders.map((o: any, idx: number) => {
+          const stagesArr = Array.isArray(o.stages) ? o.stages : [];
+          const stageTotal = stagesArr.length > 0 ? stagesArr.length : 7;
+          const completedStages = stagesArr.filter((st: any) => st.status === 'completed').length;
+          const stageCurrent = Math.min(stageTotal, Math.max(1, completedStages + (completedStages < stageTotal ? 1 : 0)));
+          const progress = o.status === 'completed' || o.status === 'delivered' ? 1 : completedStages / stageTotal;
+          const number = o.number || `TR-2026-0${idx + 1}`;
+          const incCount = openIncByOrder.get(number) ?? (o.status === 'disputed' ? 1 : 0);
+          const titleZh = o.request_title || number || '跨境采购订单';
+          const supplierZh = o.supplier_company_cn || o.supplier_company_ru || '供应商';
+          return {
+            id: String(o.id ?? idx),
+            number,
+            titleZh,
+            titleRu: o.request_title_translated || o.request_title || number || 'Заказ',
+            qty: Number(o.request_qty || 1000),
+            unitZh: o.request_unit || '件',
+            unitRu: o.request_unit || 'шт.',
+            supplierZh,
+            supplierRu: o.supplier_company_ru || o.supplier_company_cn || 'Поставщик',
+            amountCny: Number(o.total_amount || 0),
+            status:
+              o.status === 'delivered' || o.status === 'completed'
+                ? 'delivered'
+                : o.status === 'customs'
+                ? 'customs'
+                : o.status === 'disputed' || incCount > 0
+                ? 'incident'
+                : o.status === 'production' || o.status === 'draft' || o.status === 'signed'
+                ? 'production'
+                : 'in_transit',
+            mode: (o.transport_mode as TransportMode) || 'rail',
+            incoterms: (o.incoterms as any) || 'CIF',
+            categoryCode: inferOrderCategory(titleZh, supplierZh),
+            progress: Math.max(0.12, progress),
+            stageCurrent,
+            stageTotal,
+            incidentsCount: incCount,
+            eta: o.created_at?.slice(0, 10) || '2026-12-30',
+          };
+        })
       : null;
 
   const incidentLabel = (code: string, isZh: boolean) => {
