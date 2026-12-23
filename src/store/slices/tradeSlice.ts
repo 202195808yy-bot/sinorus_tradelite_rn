@@ -153,6 +153,20 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
         }))
       : null;
 
+  const incidentLabel = (code: string, isZh: boolean) => {
+    const map: Record<string, { zh: string; ru: string }> = {
+      customs_hold: { zh: '口岸查验滞留', ru: 'Задержка на таможне' },
+      delay: { zh: '跨境运输延误', ru: 'Задержка доставки' },
+      damage: { zh: '货物破损异常', ru: 'Повреждение груза' },
+      damaged: { zh: '货物破损异常', ru: 'Повреждение груза' },
+      documents: { zh: '报关单证异常', ru: 'Проблема с документами' },
+      shortage: { zh: '货物短少异常', ru: 'Недостача груза' },
+    };
+    const found = map[(code || '').toLowerCase()];
+    if (found) return isZh ? found.zh : found.ru;
+    return isZh ? '跨境履约异常' : 'Инцидент по заказу';
+  };
+
   const mappedIncidents: IncidentItem[] | null =
     Array.isArray(rawIncidents) && rawIncidents.length > 0
       ? rawIncidents.map((it: any, idx: number) => ({
@@ -160,8 +174,8 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
           orderNo: it.order_number || `ORD #${it.order ?? idx + 1}`,
           type: (it.incident_type as any) || 'delay',
           status: it.status === 'resolved' ? 'resolved' : it.status === 'in_progress' ? 'in_progress' : 'open',
-          titleZh: it.incident_type || '跨境履约异常',
-          titleRu: it.incident_type || 'Инцидент по заказу',
+          titleZh: incidentLabel(it.incident_type, true),
+          titleRu: incidentLabel(it.incident_type, false),
           descZh: it.description || '',
           descRu: it.description || '',
           reporterZh: it.reporter_name || '平台协同方',
