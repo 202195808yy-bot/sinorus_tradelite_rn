@@ -1,9 +1,11 @@
 import { createAsyncThunk, createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { DEFAULT_SERVER_URL, setAuthTokens, setServerBaseUrl } from '../../services/apiClient';
+import { storage } from '../../services/storage';
 import { tradeApi } from '../../services/tradeApi';
 import { Lang, UserRole } from '../../types/models';
 
 export interface AuthState {
+  isHydrated: boolean;
   isLoggedIn: boolean;
   lang: Lang;
   role: UserRole;
@@ -15,6 +17,7 @@ export interface AuthState {
 }
 
 const initialState: AuthState = {
+  isHydrated: false,
   isLoggedIn: false,
   lang: 'ru',
   role: 'R1_BUYER',
@@ -25,6 +28,23 @@ const initialState: AuthState = {
   apiLatencyMs: null,
 };
 
+export const hydrateSessionThunk = createAsyncThunk('auth/hydrateSession', async () => {
+  const [tokens, savedUrl, savedLang, savedName] = await Promise.all([
+    storage.loadTokens(),
+    storage.loadServerUrl(),
+    storage.loadLang(),
+    storage.loadUserName(),
+  ]);
+  if (savedUrl) setServerBaseUrl(savedUrl);
+  if (tokens.access) setAuthTokens(tokens.access, tokens.refresh);
+  return {
+    hasToken: Boolean(tokens.access),
+    serverUrl: savedUrl || DEFAULT_SERVER_URL,
+    lang: savedLang || ('ru' as Lang),
+    userDisplayName: savedName || 'Иван Иванов',
+  };
+});
+
 export const pingServerThunk = createAsyncThunk('auth/pingServer', async () => {
   return await tradeApi.checkHealth();
 });
@@ -34,15 +54,11 @@ export const loginWithApiThunk = createAsyncThunk(
   async ({ email, password }: { email: string; password: string }) => {
     try {
       const data = await tradeApi.login(email, password);
-      return {
-        mode: 'live' as const,
-        fullName: data.user?.full_name || 'Иван Иванов',
-      };
+      const fullName = data.user?.full_name || 'Иван Иванов';
+      await storage.saveUserName(fullName);
+      return { mode: 'live' as const, fullName };
     } catch {
-      return {
-        mode: 'offline' as const,
-        fullName: 'Иван Иванов',
-      };
+      return { mode: 'offline' as const, fullName: 'Иван Иванов' };
     }
   }
 );
@@ -56,9 +72,11 @@ const authSlice = createSlice({
     },
     toggleLang(state) {
       state.lang = state.lang === 'zh' ? 'ru' : 'zh';
+      storage.saveLang(state.lang).catch(() => {});
     },
     setLang(state, action: PayloadAction<Lang>) {
       state.lang = action.payload;
+      storage.saveLang(action.payload).catch(() => {});
     },
     setRole(state, action: PayloadAction<UserRole>) {
       state.role = action.payload;
@@ -69,14 +87,28 @@ const authSlice = createSlice({
     updateServerUrl(state, action: PayloadAction<string>) {
       state.serverUrl = action.payload;
       setServerBaseUrl(action.payload);
+      storage.saveServerUrl(action.payload).catch(() => {});
     },
     logout(state) {
       setAuthTokens(null, null);
+      storage.clearTokens().catch(() => {});
       state.isLoggedIn = false;
     },
   },
   extraReducers: (builder) => {
     builder
+      .addCase(hydrateSessionThunk.fulfilled, (state, action) => {
+        state.isHydrated = true;
+        state.serverUrl = action.payload.serverUrl;
+        state.lang = action.payload.lang;
+        state.userDisplayName = action.payload.userDisplayName;
+        if (action.payload.hasToken) {
+          state.isLoggedIn = true;
+        }
+      })
+      .addCase(hydrateSessionThunk.rejected, (state) => {
+        state.isHydrated = true;
+      })
       .addCase(pingServerThunk.fulfilled, (state, action) => {
         state.apiOnline = action.payload.online;
         state.apiLatencyMs = action.payload.online ? action.payload.latencyMs : null;

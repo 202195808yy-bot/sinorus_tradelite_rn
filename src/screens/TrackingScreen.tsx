@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert } from 'react-native';
+import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
@@ -8,21 +8,24 @@ import { MOCK_SHIPMENTS, TRANSPORT_META } from '../data/mockData';
 import { THEME } from '../theme/theme';
 
 export const TrackingScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang } = useApp();
+  const { lang, shipments, isSyncing, refreshLiveData } = useApp();
   const isZh = lang === 'zh';
-  const [batchId, setBatchId] = useState(MOCK_SHIPMENTS[0].id);
+  const [batchId, setBatchId] = useState(shipments[0]?.id || MOCK_SHIPMENTS[0].id);
   const [provider, setProvider] = useState<'rzd' | '17track' | 'cdek' | 'sf'>('rzd');
   const [trackInput, setTrackInput] = useState('SMGS-2026-1118-8841');
 
-  const shp = MOCK_SHIPMENTS.find((s) => s.id === batchId) || MOCK_SHIPMENTS[0];
+  const shp = shipments.find((s) => s.id === batchId) || shipments[0] || MOCK_SHIPMENTS[0];
   const tm = TRANSPORT_META[shp.mode];
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
       <HeaderBar title={isZh ? '多式联运跟踪' : 'Отслеживание груза'} onBack={() => navigation.goBack()} />
-      <ScrollView contentContainerStyle={styles.body}>
+      <ScrollView
+        contentContainerStyle={styles.body}
+        refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={refreshLiveData} />}
+      >
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-          {MOCK_SHIPMENTS.map((s) => {
+          {shipments.map((s) => {
             const m = TRANSPORT_META[s.mode];
             const act = s.id === shp.id;
             return (

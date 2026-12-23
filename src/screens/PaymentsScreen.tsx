@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert } from 'react-native';
+import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
@@ -8,12 +8,12 @@ import { FX_RATES, MOCK_PAYMENTS } from '../data/mockData';
 import { THEME } from '../theme/theme';
 
 export const PaymentsScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang } = useApp();
+  const { lang, payments, fxRates, isSyncing, refreshLiveData, submitPaymentProof, confirmPayment } = useApp();
   const isZh = lang === 'zh';
   const [filter, setFilter] = useState<'all' | 'pending' | 'submitted' | 'freight'>('all');
   const [refInput, setRefInput] = useState('CIPS-20261118-90421');
 
-  const items = MOCK_PAYMENTS.filter((p) => {
+  const items = payments.filter((p) => {
     if (filter === 'all') return true;
     if (filter === 'freight') return p.kind === 'freight';
     return p.status === filter;
@@ -22,12 +22,15 @@ export const PaymentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
       <HeaderBar title={isZh ? '结算与跨境对账' : 'Расчёты и сверка'} onBack={() => navigation.goBack()} />
-      <ScrollView contentContainerStyle={styles.body}>
+      <ScrollView
+        contentContainerStyle={styles.body}
+        refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={refreshLiveData} />}
+      >
         <Pressable style={styles.fxBanner} onPress={() => navigation.navigate('FXCenter')}>
           <Text style={styles.fxText}>
             {isZh
-              ? `💱 今日 CBR 牌价：1 CNY = ${FX_RATES.cnyToRub.toFixed(2)} ₽ (${FX_RATES.cnyChange}) · 点击换算 →`
-              : `💱 ЦБ РФ: 1 CNY = ${FX_RATES.cnyToRub.toFixed(2)} ₽ (${FX_RATES.cnyChange}) · Курсы →`}
+              ? `💱 今日 ${fxRates.source} 牌价：1 CNY = ${fxRates.cnyToRub.toFixed(2)} ₽ (${FX_RATES.cnyChange}) · 点击换算 →`
+              : `💱 ${fxRates.source}: 1 CNY = ${fxRates.cnyToRub.toFixed(2)} ₽ (${FX_RATES.cnyChange}) · Курсы →`}
           </Text>
           <Text style={styles.fxSub}>
             {isZh ? '两步核销：买方提交 CIPS/SWIFT 流水号 → 卖方财务确认到账' : '2 шага: покупатель вводит CIPS/SWIFT → финансист R5 подтверждает'}
@@ -91,7 +94,10 @@ export const PaymentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
                 <View style={styles.btnRow}>
                   <Pressable
                     style={[styles.actionBtn, { backgroundColor: THEME.colors.success, flex: 2 }]}
-                    onPress={() => Alert.alert(isZh ? '已核销到账' : 'Оплата подтверждена', `${p.number} (${p.bankRef})`)}
+                    onPress={async () => {
+                      await confirmPayment(p.id);
+                      Alert.alert(isZh ? '已核销到账' : 'Оплата подтверждена', `${p.number} (${p.bankRef})`);
+                    }}
                   >
                     <Text style={styles.actionBtnText}>{isZh ? '✓ 确认到账核销' : '✓ Подтвердить'}</Text>
                   </Pressable>
@@ -109,7 +115,10 @@ export const PaymentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
                   <TextInput style={[styles.input, { flex: 1 }]} value={refInput} onChangeText={setRefInput} placeholder="CIPS / SWIFT" />
                   <Pressable
                     style={[styles.actionBtn, { backgroundColor: THEME.colors.primary, paddingHorizontal: 14 }]}
-                    onPress={() => Alert.alert(isZh ? '付款凭证已提交' : 'Платёж отправлен', refInput)}
+                    onPress={async () => {
+                      await submitPaymentProof(p.id, refInput);
+                      Alert.alert(isZh ? '付款凭证已提交' : 'Платёж отправлен', refInput);
+                    }}
                   >
                     <Text style={styles.actionBtnText}>{isZh ? '提交凭证' : 'Отправить'}</Text>
                   </Pressable>

@@ -1,16 +1,40 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { StatusBar } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Provider } from 'react-redux';
-import { store } from './src/store';
+import { store, useAppDispatch } from './src/store';
+import { hydrateSessionThunk, pingServerThunk } from './src/store/slices/authSlice';
+import { hydrateSyncQueueThunk } from './src/store/slices/syncSlice';
+import { refreshLiveDataThunk } from './src/store/slices/tradeSlice';
 import { RootNavigator } from './src/navigation/RootNavigator';
+
+function Bootstrapper() {
+  const dispatch = useAppDispatch();
+
+  useEffect(() => {
+    (async () => {
+      const res = await dispatch(hydrateSessionThunk()).unwrap();
+      await dispatch(hydrateSyncQueueThunk());
+      if (res.hasToken) {
+        dispatch(pingServerThunk());
+        dispatch(refreshLiveDataThunk());
+      }
+    })();
+  }, [dispatch]);
+
+  return (
+    <>
+      <StatusBar barStyle="dark-content" />
+      <RootNavigator />
+    </>
+  );
+}
 
 export default function App() {
   return (
     <Provider store={store}>
       <SafeAreaProvider>
-        <StatusBar barStyle="dark-content" />
-        <RootNavigator />
+        <Bootstrapper />
       </SafeAreaProvider>
     </Provider>
   );

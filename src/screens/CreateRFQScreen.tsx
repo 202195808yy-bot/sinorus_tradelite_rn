@@ -8,7 +8,7 @@ import { THEME } from '../theme/theme';
 import { Incoterms, TransportMode } from '../types/models';
 
 export const CreateRFQScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang, selectedSku } = useApp();
+  const { lang, selectedSku, createRfq, fxRates } = useApp();
   const isZh = lang === 'zh';
   const [itemName, setItemName] = useState(isZh ? selectedSku.titleZh : selectedSku.titleRu);
   const [mode, setMode] = useState<TransportMode>(selectedSku.recommendedMode);
@@ -16,7 +16,7 @@ export const CreateRFQScreen: React.FC<{ navigation: any }> = ({ navigation }) =
   const [targetPrice, setTargetPrice] = useState('82300');
 
   const numPrice = parseFloat(targetPrice) || 0;
-  const approxRub = Math.round(numPrice * FX_RATES.cnyToRub).toLocaleString('ru-RU');
+  const approxRub = Math.round(numPrice * fxRates.cnyToRub).toLocaleString('ru-RU');
   const isBuyerPays = incoterms === 'EXW' || incoterms === 'FOB';
 
   return (
@@ -86,7 +86,21 @@ export const CreateRFQScreen: React.FC<{ navigation: any }> = ({ navigation }) =
           </Text>
         </View>
 
-        <Pressable style={styles.primaryBtn} onPress={() => navigation.navigate('CompareOffers')}>
+        <Pressable
+          style={styles.primaryBtn}
+          onPress={async () => {
+            await createRfq({
+              title: itemName,
+              category: selectedSku.code,
+              qty: selectedSku.moq,
+              incoterms,
+              target_price: targetPrice,
+              currency: 'CNY',
+              transport_mode: mode,
+            });
+            navigation.navigate('CompareOffers');
+          }}
+        >
           <Text style={styles.primaryBtnText}>
             {isZh ? '发布询价并查看供应商报价 →' : 'Опубликовать RFQ и смотреть офферы →'}
           </Text>

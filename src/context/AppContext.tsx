@@ -17,14 +17,16 @@ import {
   resolveConflict as resolveConflictAction,
   syncNowThunk,
 } from '../store/slices/syncSlice';
-import { refreshLiveDataThunk, setSelectedSku as setSelectedSkuAction } from '../store/slices/tradeSlice';
-import { CatalogSku, Lang, SyncOperation, UserRole } from '../types/models';
+import {
+  confirmPaymentThunk,
+  createRfqThunk,
+  refreshLiveDataThunk,
+  reportIncidentThunk,
+  setSelectedSku as setSelectedSkuAction,
+  submitPaymentProofThunk,
+} from '../store/slices/tradeSlice';
+import { CatalogSku, IncidentItem, Lang, SyncOperation, TransportMode, UserRole } from '../types/models';
 
-/**
- * Задание №4 (Redux Toolkit):
- * Совместимый фасад useApp() поверх Redux Store (authSlice + tradeSlice + syncSlice).
- * Все 20 экранов приложения работают с единым глобальным хранилищем Redux Toolkit.
- */
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => <>{children}</>;
 
 export function useApp() {
@@ -52,7 +54,14 @@ export function useApp() {
     apiLatencyMs: auth.apiLatencyMs,
     isSyncing: sync.isSyncing || trade.isLoading,
     fxRates: trade.fxRates,
+    catalogSkus: trade.catalogSkus,
+    offers: trade.offers,
     orders: trade.orders,
+    shipments: trade.shipments,
+    incidents: trade.incidents,
+    documents: trade.documents,
+    payments: trade.payments,
+    threads: trade.threads,
     pingServer: async (): Promise<boolean> => {
       const res = await dispatch(pingServerThunk()).unwrap();
       return res.online;
@@ -68,6 +77,20 @@ export function useApp() {
       await dispatch(pingServerThunk());
       await dispatch(refreshLiveDataThunk());
     },
+    createRfq: async (payload: {
+      title: string;
+      category: string;
+      qty: number;
+      incoterms: string;
+      target_price: string;
+      currency: string;
+      transport_mode?: TransportMode;
+    }) => dispatch(createRfqThunk(payload)).unwrap(),
+    reportIncident: async (orderNo: string, incidentType: IncidentItem['type'], description: string) =>
+      dispatch(reportIncidentThunk({ orderNo, incidentType, description })).unwrap(),
+    submitPaymentProof: async (paymentId: string, bankRef: string) =>
+      dispatch(submitPaymentProofThunk({ paymentId, bankRef })).unwrap(),
+    confirmPayment: async (paymentId: string) => dispatch(confirmPaymentThunk(paymentId)).unwrap(),
     syncQueue: sync.syncQueue,
     addSyncOp: (op: SyncOperation) => dispatch(addSyncOpAction(op)),
     resolveConflict: (id: string, strategy: 'server' | 'local') =>

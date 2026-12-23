@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, Pressable, ScrollView, StyleSheet, Alert } from 'react-native';
+import { View, Text, Pressable, ScrollView, StyleSheet, Alert, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill, PillVariant } from '../components/StatusPill';
@@ -8,12 +8,12 @@ import { MOCK_DOCUMENTS } from '../data/mockData';
 import { THEME } from '../theme/theme';
 
 export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang } = useApp();
+  const { lang, documents, isSyncing, refreshLiveData } = useApp();
   const isZh = lang === 'zh';
   const [tab, setTab] = useState<'list' | 'matrix' | 'upload'>('list');
   const [filter, setFilter] = useState<'all' | 'missing' | 'expiring' | 'pending'>('all');
 
-  const docs = MOCK_DOCUMENTS.filter((d) => filter === 'all' || d.status === filter);
+  const docs = documents.filter((d) => filter === 'all' || d.status === filter);
 
   const badgeFor = (st: string): { label: string; variant: PillVariant } => {
     if (st === 'verified') return { label: isZh ? '已核验' : 'Проверен', variant: 'success' };
@@ -41,7 +41,10 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
         })}
       </View>
 
-      <ScrollView contentContainerStyle={styles.body}>
+      <ScrollView
+        contentContainerStyle={styles.body}
+        refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={refreshLiveData} />}
+      >
         <View style={styles.orderStrip}>
           <Text style={styles.orderStripText}>
             {isZh ? '当前订单：TR-2026-0418 · 🚂 中俄铁路（必传 SMGS）' : 'Заказ: TR-2026-0418 · 🚂 Ж/Д (нужна СМГС)'}

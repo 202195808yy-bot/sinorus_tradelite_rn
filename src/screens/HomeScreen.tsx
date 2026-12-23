@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, Pressable, ScrollView, StyleSheet } from 'react-native';
+import { View, Text, Pressable, ScrollView, StyleSheet, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
@@ -8,7 +8,7 @@ import { FX_RATES, INITIAL_TASKS } from '../data/mockData';
 import { THEME } from '../theme/theme';
 
 export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang, syncQueue, activeOrg, apiOnline, fxRates, orders, refreshLiveData } = useApp();
+  const { lang, syncQueue, activeOrg, apiOnline, fxRates, orders, isSyncing, refreshLiveData } = useApp();
   const isZh = lang === 'zh';
   const [taskFilter, setTaskFilter] = useState<'all' | 'overdue' | 'rfq' | 'order' | 'doc'>('all');
 
@@ -18,7 +18,10 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
       <HeaderBar title={isZh ? '工作台 · SinoRus TradeLite' : 'Задачи · SinoRus TradeLite'} />
-      <ScrollView contentContainerStyle={styles.body}>
+      <ScrollView
+        contentContainerStyle={styles.body}
+        refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={refreshLiveData} />}
+      >
         {/* Org switcher + status */}
         <View style={styles.orgRow}>
           <Pressable style={styles.orgPill} onPress={() => navigation.navigate('MoreTab')}>

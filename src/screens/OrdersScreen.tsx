@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet } from 'react-native';
+import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill, PillVariant } from '../components/StatusPill';
@@ -9,7 +9,7 @@ import { THEME } from '../theme/theme';
 import { TransportMode } from '../types/models';
 
 export const OrdersScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang, orders } = useApp();
+  const { lang, orders, isSyncing, refreshLiveData } = useApp();
   const isZh = lang === 'zh';
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -39,7 +39,10 @@ export const OrdersScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
       <HeaderBar title={isZh ? '订单与交易管理' : 'Заказы и сделки'} />
-      <ScrollView contentContainerStyle={styles.body}>
+      <ScrollView
+        contentContainerStyle={styles.body}
+        refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={refreshLiveData} />}
+      >
         <View style={styles.topRow}>
           <TextInput
             style={styles.searchInput}

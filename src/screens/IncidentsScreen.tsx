@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert } from 'react-native';
+import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
@@ -9,13 +9,13 @@ import { THEME } from '../theme/theme';
 import { IncidentItem } from '../types/models';
 
 export const IncidentsScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang } = useApp();
+  const { lang, incidents, isSyncing, refreshLiveData, reportIncident } = useApp();
   const isZh = lang === 'zh';
   const [filter, setFilter] = useState<'all' | 'open' | 'in_progress' | 'resolved'>('all');
   const [incType, setIncType] = useState<IncidentItem['type']>('customs_hold');
   const [desc, setDesc] = useState('');
 
-  const items = MOCK_INCIDENTS.filter((i) => filter === 'all' || i.status === filter);
+  const items = incidents.filter((i) => filter === 'all' || i.status === filter);
 
   const types: { key: IncidentItem['type']; zh: string; ru: string }[] = [
     { key: 'customs_hold', zh: '海关滞留', ru: 'Таможня' },
@@ -24,10 +24,12 @@ export const IncidentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
     { key: 'documents', zh: '单证异常', ru: 'Документы' },
   ];
 
-  const handleReport = () => {
+  const handleReport = async () => {
+    const clean = desc.trim() || (isZh ? '口岸查验异常待处理' : 'Инцидент на КПП');
+    await reportIncident('TR-2026-0418', incType, clean);
     Alert.alert(
       isZh ? '异常已登记' : 'Инцидент зарегистрирован',
-      isZh ? '已自动中俄互译并推送通知给供应商、物流商与报关代理。' : 'Уведомление с автопереводом отправлено сторонам сделки.'
+      isZh ? '已写入 Redux 状态并同步至 Django 后端。' : 'Сохранено в Redux и отправлено на сервер.'
     );
     setDesc('');
   };
@@ -35,7 +37,10 @@ export const IncidentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
       <HeaderBar title={isZh ? '异常与纠纷中心' : 'Инциденты и риски'} onBack={() => navigation.goBack()} />
-      <ScrollView contentContainerStyle={styles.body}>
+      <ScrollView
+        contentContainerStyle={styles.body}
+        refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={refreshLiveData} />}
+      >
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
           {[
             { k: 'all', zh: '全部 (2)', ru: 'Все (2)' },

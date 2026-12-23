@@ -1,18 +1,52 @@
 import { createAsyncThunk, createSlice, PayloadAction } from '@reduxjs/toolkit';
-import { CATALOG_SKUS, FX_RATES, MOCK_ORDERS } from '../../data/mockData';
+import {
+  CATALOG_SKUS,
+  FX_RATES,
+  MOCK_DOCUMENTS,
+  MOCK_INCIDENTS,
+  MOCK_OFFERS,
+  MOCK_ORDERS,
+  MOCK_PAYMENTS,
+  MOCK_SHIPMENTS,
+  MOCK_THREADS,
+} from '../../data/mockData';
 import { LiveFxRates, tradeApi } from '../../services/tradeApi';
-import { CatalogSku, OrderItem } from '../../types/models';
+import {
+  CatalogSku,
+  ChatThread,
+  DocumentItem,
+  IncidentItem,
+  OfferItem,
+  OrderItem,
+  PaymentItem,
+  ShipmentBatch,
+  TransportMode,
+} from '../../types/models';
 
 export interface TradeState {
   selectedSku: CatalogSku;
+  catalogSkus: CatalogSku[];
+  offers: OfferItem[];
   orders: OrderItem[];
+  shipments: ShipmentBatch[];
+  incidents: IncidentItem[];
+  documents: DocumentItem[];
+  payments: PaymentItem[];
+  threads: ChatThread[];
   fxRates: LiveFxRates;
   isLoading: boolean;
 }
 
 const initialState: TradeState = {
   selectedSku: CATALOG_SKUS[0],
+  catalogSkus: CATALOG_SKUS,
+  offers: MOCK_OFFERS,
   orders: MOCK_ORDERS,
+  shipments: MOCK_SHIPMENTS,
+  incidents: MOCK_INCIDENTS,
+  documents: MOCK_DOCUMENTS,
+  payments: MOCK_PAYMENTS,
+  threads: MOCK_THREADS,
   fxRates: {
     cnyToRub: FX_RATES.cnyToRub,
     usdToCny: FX_RATES.usdToCny,
@@ -26,46 +60,209 @@ const initialState: TradeState = {
 
 export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', async () => {
   const health = await tradeApi.checkHealth();
-  if (!health.online) return { online: false, fx: null, orders: null };
-  const [liveFx, rawOrders] = await Promise.all([
+  if (!health.online) return { online: false };
+
+  const [liveFx, rawOrders, rawIncidents, rawDocs, rawPayments, rawShipments] = await Promise.all([
     tradeApi.fetchFxRates().catch(() => null),
     tradeApi.fetchOrders().catch(() => null),
+    tradeApi.fetchIncidents().catch(() => null),
+    tradeApi.fetchDocuments().catch(() => null),
+    tradeApi.fetchPayments().catch(() => null),
+    tradeApi.fetchShipments().catch(() => null),
   ]);
 
-  let mappedOrders: OrderItem[] | null = null;
-  if (Array.isArray(rawOrders) && rawOrders.length > 0) {
-    mappedOrders = rawOrders.map((o: any, idx: number) => ({
-      id: String(o.id ?? idx),
-      number: o.number || `TR-2026-0${idx + 1}`,
-      titleZh: o.request_title || o.number || '跨境采购订单',
-      titleRu: o.request_title_translated || o.request_title || o.number || 'Заказ',
-      qty: Number(o.request_qty || 1000),
-      unitZh: o.request_unit || '件',
-      unitRu: o.request_unit || 'шт.',
-      supplierZh: o.supplier_company_cn || o.supplier_company_ru || '供应商',
-      supplierRu: o.supplier_company_ru || o.supplier_company_cn || 'Поставщик',
-      amountCny: Number(o.total_amount || 0),
-      status:
-        o.status === 'delivered' || o.status === 'completed'
-          ? 'delivered'
-          : o.status === 'customs'
-          ? 'customs'
-          : o.status === 'disputed'
-          ? 'incident'
-          : 'in_transit',
-      mode: 'rail',
-      incoterms: (o.incoterms as any) || 'CIF',
-      categoryCode: 'CAT-01',
-      progress: o.status === 'completed' ? 1 : 0.6,
-      stageCurrent: 4,
-      stageTotal: 7,
-      incidentsCount: o.status === 'disputed' ? 1 : 0,
-      eta: o.created_at?.slice(0, 10) || '2026-12-30',
-    }));
-  }
+  const mappedOrders: OrderItem[] | null =
+    Array.isArray(rawOrders) && rawOrders.length > 0
+      ? rawOrders.map((o: any, idx: number) => ({
+          id: String(o.id ?? idx),
+          number: o.number || `TR-2026-0${idx + 1}`,
+          titleZh: o.request_title || o.number || '跨境采购订单',
+          titleRu: o.request_title_translated || o.request_title || o.number || 'Заказ',
+          qty: Number(o.request_qty || 1000),
+          unitZh: o.request_unit || '件',
+          unitRu: o.request_unit || 'шт.',
+          supplierZh: o.supplier_company_cn || o.supplier_company_ru || '供应商',
+          supplierRu: o.supplier_company_ru || o.supplier_company_cn || 'Поставщик',
+          amountCny: Number(o.total_amount || 0),
+          status:
+            o.status === 'delivered' || o.status === 'completed'
+              ? 'delivered'
+              : o.status === 'customs'
+              ? 'customs'
+              : o.status === 'disputed'
+              ? 'incident'
+              : 'in_transit',
+          mode: (o.transport_mode as TransportMode) || 'rail',
+          incoterms: (o.incoterms as any) || 'CIF',
+          categoryCode: 'CAT-01',
+          progress: o.status === 'completed' ? 1 : 0.6,
+          stageCurrent: 4,
+          stageTotal: 7,
+          incidentsCount: o.status === 'disputed' ? 1 : 0,
+          eta: o.created_at?.slice(0, 10) || '2026-12-30',
+        }))
+      : null;
 
-  return { online: true, fx: liveFx, orders: mappedOrders };
+  const mappedIncidents: IncidentItem[] | null =
+    Array.isArray(rawIncidents) && rawIncidents.length > 0
+      ? rawIncidents.map((it: any, idx: number) => ({
+          id: String(it.id ?? idx),
+          orderNo: it.order_number || `ORD #${it.order ?? idx + 1}`,
+          type: (it.incident_type as any) || 'delay',
+          status: it.status === 'resolved' ? 'resolved' : it.status === 'in_progress' ? 'in_progress' : 'open',
+          titleZh: it.incident_type || '跨境履约异常',
+          titleRu: it.incident_type || 'Инцидент по заказу',
+          descZh: it.description || '',
+          descRu: it.description || '',
+          reporterZh: it.reporter_name || '平台协同方',
+          reporterRu: it.reporter_name || 'Участник сделки',
+          time: (it.created_at || '').slice(5, 16).replace('T', ' '),
+          photosCount: it.photo_url ? 1 : 0,
+        }))
+      : null;
+
+  const mappedDocs: DocumentItem[] | null =
+    Array.isArray(rawDocs) && rawDocs.length > 0
+      ? rawDocs.map((d: any, idx: number) => ({
+          id: String(d.id ?? idx),
+          orderNo: d.order_number || 'TR-2026-0418',
+          code: d.type_code || 'DOC',
+          titleZh: d.type_name_cn || d.type_code || '报关单证',
+          titleRu: d.type_name_ru || d.type_code || 'Документ',
+          filename: d.filename || `doc_${idx + 1}.pdf`,
+          sizeKb: Number(d.size_kb || 256),
+          status:
+            d.status === 'verified'
+              ? 'verified'
+              : d.status === 'missing'
+              ? 'missing'
+              : d.status === 'expiring'
+              ? 'expiring'
+              : 'pending',
+          ownerZh: '相关协同方',
+          ownerRu: 'Сторона сделки',
+          required: true,
+        }))
+      : null;
+
+  const mappedPayments: PaymentItem[] | null =
+    Array.isArray(rawPayments) && rawPayments.length > 0
+      ? rawPayments.map((p: any, idx: number) => ({
+          id: String(p.id ?? idx),
+          number: p.number || `INV-0${idx + 1}`,
+          orderNo: p.order_number || `ORD #${p.order ?? idx + 1}`,
+          kind: String(p.number || '').startsWith('FRT') ? 'freight' : 'goods',
+          status:
+            p.status === 'confirmed'
+              ? 'confirmed'
+              : p.status === 'submitted'
+              ? 'submitted'
+              : p.status === 'disputed'
+              ? 'disputed'
+              : 'pending',
+          amountCny: Number(p.amount || 0),
+          channel: 'CIPS',
+          bankRef: p.bank_ref || '',
+          counterpartyZh: p.supplier_company_cn || '供应商',
+          counterpartyRu: p.supplier_company_ru || 'Поставщик',
+          noteZh: p.method || '跨境结算款',
+          noteRu: p.method || 'Платёж по контракту',
+        }))
+      : null;
+
+  const mappedShipments: ShipmentBatch[] | null =
+    Array.isArray(rawShipments) && rawShipments.length > 0
+      ? rawShipments.map((s: any, idx: number) => ({
+          id: String(s.id ?? idx),
+          batchIndex: Number(s.batch_index || idx + 1),
+          totalBatches: Number(s.total_batches || rawShipments.length),
+          number: s.number || `SHP-2026-0${idx + 1}`,
+          orderNo: s.order_number || 'TR-2026-0418',
+          mode: (s.transport_mode as TransportMode) || 'rail',
+          qty: Number(String(s.shipped_qty || '1000').replace(/[^\d.]/g, '')) || 1000,
+          vehicleOrContainer: s.vehicle_no || 'MSCU-482910-7',
+          docRef: s.doc_ref || s.tracking_no || 'SMGS-2026-001',
+          carrierZh: s.carrier_name_cn || '欧亚跨境物流有限公司',
+          carrierRu: s.carrier_name_ru || 'ООО «ЕвразияТрансЛогистик»',
+          freightCny: Number(s.freight_cost || 0),
+          freightPayer: s.freight_payer === 'buyer' ? 'buyer' : 'supplier',
+          progressPct: s.status === 'delivered' ? 100 : 62,
+          eta: '2026-11-22',
+        }))
+      : null;
+
+  return {
+    online: true,
+    fx: liveFx,
+    orders: mappedOrders,
+    incidents: mappedIncidents,
+    documents: mappedDocs,
+    payments: mappedPayments,
+    shipments: mappedShipments,
+  };
 });
+
+export const createRfqThunk = createAsyncThunk(
+  'trade/createRfq',
+  async (payload: {
+    title: string;
+    category: string;
+    qty: number;
+    incoterms: string;
+    target_price: string;
+    currency: string;
+    transport_mode?: TransportMode;
+  }) => {
+    try {
+      await tradeApi.createRfq(payload);
+      return { mode: 'live' as const };
+    } catch {
+      return { mode: 'offline' as const };
+    }
+  }
+);
+
+export const reportIncidentThunk = createAsyncThunk(
+  'trade/reportIncident',
+  async (payload: { orderNo: string; incidentType: IncidentItem['type']; description: string }) => {
+    try {
+      await tradeApi.createIncident({
+        order: 1,
+        incident_type: payload.incidentType,
+        description: payload.description,
+      });
+      return { mode: 'live' as const, payload };
+    } catch {
+      return { mode: 'offline' as const, payload };
+    }
+  }
+);
+
+export const submitPaymentProofThunk = createAsyncThunk(
+  'trade/submitPaymentProof',
+  async ({ paymentId, bankRef }: { paymentId: string; bankRef: string }) => {
+    try {
+      const numId = Number(paymentId);
+      if (!Number.isNaN(numId)) await tradeApi.submitPaymentProof(numId, bankRef);
+      return { paymentId, bankRef, mode: 'live' as const };
+    } catch {
+      return { paymentId, bankRef, mode: 'offline' as const };
+    }
+  }
+);
+
+export const confirmPaymentThunk = createAsyncThunk(
+  'trade/confirmPayment',
+  async (paymentId: string) => {
+    try {
+      const numId = Number(paymentId);
+      if (!Number.isNaN(numId)) await tradeApi.confirmPayment(numId);
+      return { paymentId, mode: 'live' as const };
+    } catch {
+      return { paymentId, mode: 'offline' as const };
+    }
+  }
+);
 
 const tradeSlice = createSlice({
   name: 'trade',
@@ -82,11 +279,44 @@ const tradeSlice = createSlice({
       })
       .addCase(refreshLiveDataThunk.fulfilled, (state, action) => {
         state.isLoading = false;
-        if (action.payload.fx) state.fxRates = action.payload.fx;
-        if (action.payload.orders) state.orders = action.payload.orders;
+        const p: any = action.payload;
+        if (p.fx) state.fxRates = p.fx;
+        if (p.orders) state.orders = p.orders;
+        if (p.incidents) state.incidents = p.incidents;
+        if (p.documents) state.documents = p.documents;
+        if (p.payments) state.payments = p.payments;
+        if (p.shipments) state.shipments = p.shipments;
       })
       .addCase(refreshLiveDataThunk.rejected, (state) => {
         state.isLoading = false;
+      })
+      .addCase(reportIncidentThunk.fulfilled, (state, action) => {
+        const { orderNo, incidentType, description } = action.payload.payload;
+        state.incidents.unshift({
+          id: `inc-${Date.now()}`,
+          orderNo,
+          type: incidentType,
+          status: 'open',
+          titleZh: description.slice(0, 22) || '新登记异常',
+          titleRu: description.slice(0, 22) || 'Новый инцидент',
+          descZh: description,
+          descRu: description,
+          reporterZh: '当前用户',
+          reporterRu: 'Текущий пользователь',
+          time: 'Now',
+          photosCount: 0,
+        });
+      })
+      .addCase(submitPaymentProofThunk.fulfilled, (state, action) => {
+        const target = state.payments.find((p) => p.id === action.payload.paymentId);
+        if (target) {
+          target.status = 'submitted';
+          target.bankRef = action.payload.bankRef;
+        }
+      })
+      .addCase(confirmPaymentThunk.fulfilled, (state, action) => {
+        const target = state.payments.find((p) => p.id === action.payload.paymentId);
+        if (target) target.status = 'confirmed';
       });
   },
 });

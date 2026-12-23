@@ -1,4 +1,5 @@
 import { apiClient, setAuthTokens } from './apiClient';
+import { storage } from './storage';
 import { SyncOperation, TransportMode } from '../types/models';
 
 export interface LoginResponse {
@@ -42,6 +43,7 @@ export const tradeApi = {
     });
     if (res.data?.access) {
       setAuthTokens(res.data.access, res.data.refresh || null);
+      await storage.saveTokens(res.data.access, res.data.refresh || null);
     }
     return res.data;
   },
@@ -60,7 +62,13 @@ export const tradeApi = {
     });
     if (res.data?.access) {
       setAuthTokens(res.data.access, res.data.refresh || null);
+      await storage.saveTokens(res.data.access, res.data.refresh || null);
     }
+    return res.data;
+  },
+
+  async switchOrganization(companyId: number) {
+    const res = await apiClient.post('/organizations/switch/', { company_id: companyId });
     return res.data;
   },
 
@@ -105,6 +113,34 @@ export const tradeApi = {
     return res.data;
   },
 
+  async fetchOffers() {
+    const res = await apiClient.get('/offers/');
+    return Array.isArray(res.data) ? res.data : res.data?.results || [];
+  },
+
+  async submitOffer(payload: {
+    request: number;
+    price: string;
+    currency: string;
+    moq: number;
+    lead_days: number;
+    incoterms: string;
+    valid_until: string;
+  }) {
+    const res = await apiClient.post('/offers/', payload);
+    return res.data;
+  },
+
+  async completeOrderStage(orderId: number, payload: { stage_code: string; actual_date?: string; note?: string }) {
+    const res = await apiClient.post(`/orders/${orderId}/complete_stage/`, payload);
+    return res.data;
+  },
+
+  async fetchShipments() {
+    const res = await apiClient.get('/shipments/');
+    return Array.isArray(res.data) ? res.data : res.data?.results || [];
+  },
+
   async createShipment(payload: {
     order: number;
     transport_mode: TransportMode;
@@ -117,6 +153,11 @@ export const tradeApi = {
     create_freight_invoice?: boolean;
   }) {
     const res = await apiClient.post('/shipments/', payload);
+    return res.data;
+  },
+
+  async addTrackingEvent(shipmentId: number, payload: { location: string; status_code: string }) {
+    const res = await apiClient.post(`/shipments/${shipmentId}/add_event/`, payload);
     return res.data;
   },
 
@@ -140,9 +181,24 @@ export const tradeApi = {
     return Array.isArray(res.data) ? res.data : res.data?.results || [];
   },
 
+  async submitPaymentProof(paymentId: number, bankRef: string) {
+    const res = await apiClient.post(`/payments/${paymentId}/submit_payment/`, { bank_ref: bankRef });
+    return res.data;
+  },
+
+  async confirmPayment(paymentId: number) {
+    const res = await apiClient.post(`/payments/${paymentId}/confirm/`, {});
+    return res.data;
+  },
+
   async fetchThreads() {
     const res = await apiClient.get('/threads/');
     return Array.isArray(res.data) ? res.data : res.data?.results || [];
+  },
+
+  async sendMessage(threadId: number, bodyOriginal: string) {
+    const res = await apiClient.post('/messages/', { thread: threadId, body_original: bodyOriginal });
+    return res.data;
   },
 
   async syncOfflineBatch(ops: SyncOperation[]) {
