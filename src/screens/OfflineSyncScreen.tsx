@@ -7,7 +7,7 @@ import { useApp } from '../context/AppContext';
 import { THEME } from '../theme/theme';
 
 export const OfflineSyncScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang, syncQueue, resolveConflict, clearSyncQueue } = useApp();
+  const { lang, syncQueue, resolveConflict, syncNowWithServer } = useApp();
   const isZh = lang === 'zh';
   const [filter, setFilter] = useState<'all' | 'pending' | 'conflict' | 'applied'>('all');
 
@@ -85,9 +85,18 @@ export const OfflineSyncScreen: React.FC<{ navigation: any }> = ({ navigation })
 
         <Pressable
           style={styles.primaryBtn}
-          onPress={() => {
-            clearSyncQueue();
-            Alert.alert(isZh ? '同步完成' : 'Синхронизация завершена', isZh ? '全部队列已幂等提交至服务端。' : 'Все операции отправлены на сервер.');
+          onPress={async () => {
+            const res = await syncNowWithServer();
+            Alert.alert(
+              isZh ? '同步完成' : 'Синхронизация завершена',
+              res.mode === 'live'
+                ? isZh
+                  ? `已通过 /api/v1/sync/batch/ 成功同步 ${res.synced} 条记录至 Django 后端。`
+                  : `Синхронизировано ${res.synced} записей через /api/v1/sync/batch/.`
+                : isZh
+                ? `后端暂不可达，已在本地标记 ${res.synced} 条离线演练记录完成。`
+                : `Сервер недоступен — локально обработано ${res.synced} записей.`
+            );
           }}
         >
           <Text style={styles.primaryBtnText}>

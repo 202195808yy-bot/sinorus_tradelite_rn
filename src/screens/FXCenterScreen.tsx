@@ -8,14 +8,14 @@ import { FX_RATES } from '../data/mockData';
 import { THEME } from '../theme/theme';
 
 export const FXCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang } = useApp();
+  const { lang, fxRates, refreshLiveData } = useApp();
   const isZh = lang === 'zh';
   const [cnyInput, setCnyInput] = useState('82300');
   const [alertEnabled, setAlertEnabled] = useState(true);
 
   const cny = parseFloat(cnyInput.replace(/,/g, '')) || 0;
-  const rub = (cny * FX_RATES.cnyToRub).toLocaleString('ru-RU', { maximumFractionDigits: 2 });
-  const usd = (cny / FX_RATES.usdToCny).toLocaleString('en-US', { maximumFractionDigits: 2 });
+  const rub = (cny * fxRates.cnyToRub).toLocaleString('ru-RU', { maximumFractionDigits: 2 });
+  const usd = (cny / fxRates.usdToCny).toLocaleString('en-US', { maximumFractionDigits: 2 });
 
   const minVal = 13.0;
   const maxVal = 13.32;
@@ -26,9 +26,9 @@ export const FXCenterScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
       <ScrollView contentContainerStyle={styles.body}>
         <View style={styles.rateRow}>
           {[
-            { pair: 'CNY / RUB', val: FX_RATES.cnyToRub.toFixed(2), chg: FX_RATES.cnyChange, hi: true },
-            { pair: 'USD / CNY', val: FX_RATES.usdToCny.toFixed(2), chg: FX_RATES.usdCnyChange, hi: false },
-            { pair: 'USD / RUB', val: FX_RATES.usdToRub.toFixed(2), chg: FX_RATES.usdRubChange, hi: false },
+            { pair: 'CNY / RUB', val: fxRates.cnyToRub.toFixed(2), chg: FX_RATES.cnyChange, hi: true },
+            { pair: 'USD / CNY', val: fxRates.usdToCny.toFixed(2), chg: FX_RATES.usdCnyChange, hi: false },
+            { pair: 'USD / RUB', val: fxRates.usdToRub.toFixed(2), chg: FX_RATES.usdRubChange, hi: false },
           ].map((r) => (
             <View key={r.pair} style={[styles.rateCard, r.hi && styles.rateCardHi]}>
               <Text style={styles.pair}>{r.pair}</Text>

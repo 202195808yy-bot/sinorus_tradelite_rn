@@ -1,5 +1,5 @@
-import React from 'react';
-import { View, Text, Pressable, ScrollView, StyleSheet } from 'react-native';
+import React, { useState } from 'react';
+import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
@@ -7,7 +7,8 @@ import { useApp } from '../context/AppContext';
 import { THEME } from '../theme/theme';
 
 export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang, setLang, setIsLoggedIn, activeOrg, setActiveOrg, syncQueue } = useApp();
+  const { lang, setLang, logout, activeOrg, setActiveOrg, syncQueue, serverUrl, updateServerUrl, apiOnline, apiLatencyMs, pingServer } = useApp();
+  const [urlDraft, setUrlDraft] = useState(serverUrl);
   const isZh = lang === 'zh';
   const pendingCount = syncQueue.filter((s) => s.status !== 'applied').length;
 
@@ -75,7 +76,34 @@ export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
           ))}
         </View>
 
-        <Pressable style={styles.logoutBtn} onPress={() => setIsLoggedIn(false)}>
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>{isZh ? 'Django 后端服务地址 (Stage 3)' : 'Сервер Django REST API (Этап 3)'}</Text>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <TextInput
+              style={{ flex: 1, backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 9, paddingHorizontal: 10, minHeight: 40, fontSize: 12.5 }}
+              value={urlDraft}
+              onChangeText={setUrlDraft}
+              autoCapitalize="none"
+            />
+            <Pressable
+              style={{ backgroundColor: THEME.colors.primary, borderRadius: 9, paddingHorizontal: 14, justifyContent: 'center' }}
+              onPress={async () => {
+                updateServerUrl(urlDraft);
+                const ok = await pingServer();
+                Alert.alert(ok ? 'API Online' : 'API Offline', `${urlDraft}/api/v1/health/`);
+              }}
+            >
+              <Text style={{ color: '#FFF', fontSize: 12, fontWeight: '700' }}>{isZh ? '检测' : 'Ping'}</Text>
+            </Pressable>
+          </View>
+          <Text style={{ fontSize: 11, color: apiOnline ? THEME.colors.success : THEME.colors.warning }}>
+            {apiOnline
+              ? isZh ? `● 已连接 Django REST API (${apiLatencyMs ?? 0} ms)` : `● Подключено к Django API (${apiLatencyMs ?? 0} мс)`
+              : isZh ? '● 当前处于离线/本地演示模式' : '● Автономный / демо-режим'}
+          </Text>
+        </View>
+
+        <Pressable style={styles.logoutBtn} onPress={logout}>
           <Text style={styles.logoutText}>{isZh ? '退出当前企业账号' : 'Выйти из корпоративного аккаунта'}</Text>
         </Pressable>
       </ScrollView>

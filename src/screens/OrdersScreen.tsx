@@ -9,7 +9,7 @@ import { THEME } from '../theme/theme';
 import { TransportMode } from '../types/models';
 
 export const OrdersScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang } = useApp();
+  const { lang, orders } = useApp();
   const isZh = lang === 'zh';
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -18,7 +18,7 @@ export const OrdersScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return MOCK_ORDERS.filter((o) => {
+    return orders.filter((o) => {
       const okSt = statusFilter === 'all' || o.status === statusFilter;
       const okMode = modeFilter === 'all' || o.mode === modeFilter;
       const okInc = !onlyIncidents || o.incidentsCount > 0;
@@ -31,7 +31,7 @@ export const OrdersScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
         o.supplierRu.toLowerCase().includes(q);
       return okSt && okMode && okInc && okQ;
     });
-  }, [query, statusFilter, modeFilter, onlyIncidents]);
+  }, [orders, query, statusFilter, modeFilter, onlyIncidents]);
 
   const modeVariant = (m: TransportMode): PillVariant =>
     m === 'rail' ? 'rail' : m === 'sea' ? 'sea' : m === 'air' ? 'air' : 'warning';

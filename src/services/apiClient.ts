@@ -1,0 +1,72 @@
+import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
+
+export const DEFAULT_SERVER_URL = 'http://192.168.0.1:8000';
+
+let currentServerUrl = DEFAULT_SERVER_URL;
+let accessToken: string | null = null;
+let refreshToken: string | null = null;
+
+export function setServerBaseUrl(url: string) {
+  const clean = url.trim().replace(/\/+$/, '');
+  currentServerUrl = clean || DEFAULT_SERVER_URL;
+  apiClient.defaults.baseURL = `${currentServerUrl}/api/v1`;
+}
+
+export function getServerBaseUrl(): string {
+  return currentServerUrl;
+}
+
+export function setAuthTokens(access: string | null, refresh?: string | null) {
+  accessToken = access;
+  if (refresh !== undefined) {
+    refreshToken = refresh;
+  }
+}
+
+export function getAccessToken(): string | null {
+  return accessToken;
+}
+
+export const apiClient = axios.create({
+  baseURL: `${DEFAULT_SERVER_URL}/api/v1`,
+  timeout: 8000,
+  headers: {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  },
+});
+
+// Request interceptor: attach JWT Bearer token
+apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
+  config.baseURL = `${currentServerUrl}/api/v1`;
+  if (accessToken) {
+    config.headers.Authorization = `Bearer ${accessToken}`;
+  }
+  return config;
+});
+
+// Response interceptor: auto-refresh JWT on 401
+apiClient.interceptors.response.use(
+  (response) => response,
+  async (error: AxiosError) => {
+    const original = error.config as (InternalAxiosRequestConfig & { _retry?: boolean }) | undefined;
+    if (error.response?.status === 401 && refreshToken && original && !original._retry) {
+      original._retry = true;
+      try {
+        const res = await axios.post(`${currentServerUrl}/api/v1/token/refresh/`, {
+          refresh: refreshToken,
+        });
+        const newAccess = res.data?.access;
+        if (newAccess) {
+          accessToken = newAccess;
+          original.headers.Authorization = `Bearer ${newAccess}`;
+          return apiClient(original);
+        }
+      } catch {
+        accessToken = null;
+        refreshToken = null;
+      }
+    }
+    return Promise.reject(error);
+  }
+);

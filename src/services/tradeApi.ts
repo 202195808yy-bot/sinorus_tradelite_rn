@@ -1,0 +1,150 @@
+import { apiClient, setAuthTokens } from './apiClient';
+import { SyncOperation, TransportMode } from '../types/models';
+
+export interface LoginResponse {
+  access: string;
+  refresh?: string;
+  user?: {
+    id: number;
+    username: string;
+    full_name?: string;
+    role_code?: string;
+    company_name?: string;
+  };
+}
+
+export interface LiveFxRates {
+  cnyToRub: number;
+  usdToCny: number;
+  usdToRub: number;
+  source: string;
+  isLive: boolean;
+  updatedAt: string;
+}
+
+export const tradeApi = {
+  async checkHealth(): Promise<{ online: boolean; latencyMs: number; version?: string }> {
+    const t0 = Date.now();
+    try {
+      const res = await apiClient.get('/health/', { timeout: 3500 });
+      return { online: res.data?.status === 'ok', latencyMs: Date.now() - t0, version: res.data?.version };
+    } catch {
+      return { online: false, latencyMs: Date.now() - t0 };
+    }
+  },
+
+  async login(login: string, password: string): Promise<LoginResponse> {
+    const res = await apiClient.post<LoginResponse>('/auth/login/', { login, password });
+    if (res.data?.access) {
+      setAuthTokens(res.data.access, res.data.refresh || null);
+    }
+    return res.data;
+  },
+
+  async requestOtp(login: string) {
+    const res = await apiClient.post('/auth/otp/request/', { login });
+    return res.data;
+  },
+
+  async verifyOtp(login: string, code: string): Promise<LoginResponse> {
+    const res = await apiClient.post<LoginResponse>('/auth/otp/verify/', { login, code });
+    if (res.data?.access) {
+      setAuthTokens(res.data.access, res.data.refresh || null);
+    }
+    return res.data;
+  },
+
+  async fetchDashboard() {
+    const res = await apiClient.get('/dashboard/');
+    return res.data;
+  },
+
+  async fetchFxRates(): Promise<LiveFxRates> {
+    const res = await apiClient.get('/fx/rates/');
+    const d = res.data || {};
+    return {
+      cnyToRub: Number(d.cny_to_rub || d.cnyToRub || 13.2),
+      usdToCny: Number(d.usd_to_cny || d.usdToCny || 7.2),
+      usdToRub: Number(d.usd_to_rub || d.usdToRub || 95.04),
+      source: d.source || 'CBR',
+      isLive: Boolean(d.is_live ?? true),
+      updatedAt: d.updated_at || new Date().toTimeString().slice(0, 5),
+    };
+  },
+
+  async fetchCatalog() {
+    const res = await apiClient.get('/catalog/');
+    return Array.isArray(res.data) ? res.data : res.data?.results || [];
+  },
+
+  async fetchOrders() {
+    const res = await apiClient.get('/orders/');
+    return Array.isArray(res.data) ? res.data : res.data?.results || [];
+  },
+
+  async createRfq(payload: {
+    title: string;
+    category: string;
+    qty: number;
+    incoterms: string;
+    target_price: string;
+    currency: string;
+    transport_mode?: TransportMode;
+  }) {
+    const res = await apiClient.post('/rfq/', payload);
+    return res.data;
+  },
+
+  async createShipment(payload: {
+    order: number;
+    transport_mode: TransportMode;
+    shipped_qty: string;
+    vehicle_no: string;
+    doc_ref: string;
+    freight_cost?: string;
+    freight_currency?: string;
+    freight_payer?: 'buyer' | 'supplier';
+    create_freight_invoice?: boolean;
+  }) {
+    const res = await apiClient.post('/shipments/', payload);
+    return res.data;
+  },
+
+  async fetchIncidents() {
+    const res = await apiClient.get('/incidents/');
+    return Array.isArray(res.data) ? res.data : res.data?.results || [];
+  },
+
+  async createIncident(payload: { order: number; incident_type: string; description: string }) {
+    const res = await apiClient.post('/incidents/', payload);
+    return res.data;
+  },
+
+  async fetchDocuments() {
+    const res = await apiClient.get('/documents/');
+    return Array.isArray(res.data) ? res.data : res.data?.results || [];
+  },
+
+  async fetchPayments() {
+    const res = await apiClient.get('/payments/');
+    return Array.isArray(res.data) ? res.data : res.data?.results || [];
+  },
+
+  async fetchThreads() {
+    const res = await apiClient.get('/threads/');
+    return Array.isArray(res.data) ? res.data : res.data?.results || [];
+  },
+
+  async syncOfflineBatch(ops: SyncOperation[]) {
+    const payload = {
+      operations: ops.map((op) => ({
+        client_uid: op.id,
+        entity: op.op,
+        order_no: op.orderNo,
+        payload: { title_zh: op.titleZh, title_ru: op.titleRu },
+      })),
+    };
+    const res = await apiClient.post('/sync/batch/', payload);
+    return res.data;
+  },
+};

@@ -8,7 +8,7 @@ import { FX_RATES, INITIAL_TASKS } from '../data/mockData';
 import { THEME } from '../theme/theme';
 
 export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang, syncQueue, activeOrg } = useApp();
+  const { lang, syncQueue, activeOrg, apiOnline, fxRates, orders, refreshLiveData } = useApp();
   const isZh = lang === 'zh';
   const [taskFilter, setTaskFilter] = useState<'all' | 'overdue' | 'rfq' | 'order' | 'doc'>('all');
 
@@ -26,13 +26,18 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
               🏢 {activeOrg === 'ru_buyer' ? (isZh ? '弗拉基米尔纺织 (RU) ▾' : 'ВладимирТекстиль (РФ) ▾') : isZh ? '黑龙江纺织 (CN) ▾' : 'Хэйлунцзян Текстиль (КНР) ▾'}
             </Text>
           </Pressable>
-          <StatusPill label={isZh ? '● API 在线' : '● Онлайн'} variant="success" />
+          <Pressable onPress={refreshLiveData}>
+            <StatusPill
+              label={apiOnline ? (isZh ? '● Django API 在线' : '● API Онлайн') : isZh ? '● 离线演示' : '● Офлайн'}
+              variant={apiOnline ? 'success' : 'warning'}
+            />
+          </Pressable>
         </View>
 
         {/* Live CBR FX Ticker Bar */}
         <Pressable style={styles.fxBar} onPress={() => navigation.navigate('FXCenter')}>
           <Text style={styles.fxText}>
-            💱 {isZh ? `CBR 实时：1 CNY = ${FX_RATES.cnyToRub.toFixed(2)} ₽ (${FX_RATES.cnyChange})` : `ЦБ РФ: 1 CNY = ${FX_RATES.cnyToRub.toFixed(2)} ₽ (${FX_RATES.cnyChange})`}
+            💱 {isZh ? `${fxRates.source} 实时：1 CNY = ${fxRates.cnyToRub.toFixed(2)} ₽ (${FX_RATES.cnyChange})` : `${fxRates.source}: 1 CNY = ${fxRates.cnyToRub.toFixed(2)} ₽ (${FX_RATES.cnyChange})`}
           </Text>
           <Text style={styles.fxLink}>{isZh ? '换算 →' : 'Курсы →'}</Text>
         </Pressable>
@@ -45,7 +50,7 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
             <Text style={[styles.kpiSub, { color: THEME.colors.error }]}>{isZh ? '3 逾期 · 5 今日' : '3 просроч. · 5 сег.'}</Text>
           </Pressable>
           <Pressable style={styles.kpiCard} onPress={() => navigation.navigate('OrdersTab')}>
-            <Text style={[styles.kpiVal, { color: THEME.colors.success }]}>128</Text>
+            <Text style={[styles.kpiVal, { color: THEME.colors.success }]}>{orders.length}</Text>
             <Text style={styles.kpiLabel}>{isZh ? '进行中订单' : 'Заказы'}</Text>
             <Text style={styles.kpiSub}>{isZh ? '总额 ¥ 14.2M' : 'Сумма ¥ 14.2M'}</Text>
           </Pressable>
