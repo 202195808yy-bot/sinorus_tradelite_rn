@@ -2,6 +2,7 @@ import React from 'react';
 import { useAppDispatch, useAppSelector } from '../store';
 import {
   loginWithApiThunk,
+  loginWithOtpThunk,
   logout as logoutAction,
   pingServerThunk,
   setActiveOrg as setActiveOrgAction,
@@ -68,6 +69,13 @@ export function useApp() {
     },
     loginWithApi: async (email: string, password: string): Promise<{ ok: boolean; mode: 'live' | 'offline' }> => {
       const res = await dispatch(loginWithApiThunk({ email, password })).unwrap();
+      if (res.mode === 'live') {
+        dispatch(refreshLiveDataThunk());
+      }
+      return { ok: true, mode: res.mode };
+    },
+    loginWithOtp: async (email: string, otpCode: string): Promise<{ ok: boolean; mode: 'live' | 'offline' }> => {
+      const res = await dispatch(loginWithOtpThunk({ email, otpCode })).unwrap();
       if (res.mode === 'live') {
         dispatch(refreshLiveDataThunk());
       }

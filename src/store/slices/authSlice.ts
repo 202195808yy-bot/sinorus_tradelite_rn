@@ -63,6 +63,20 @@ export const loginWithApiThunk = createAsyncThunk(
   }
 );
 
+export const loginWithOtpThunk = createAsyncThunk(
+  'auth/loginWithOtp',
+  async ({ email, otpCode }: { email: string; otpCode: string }) => {
+    try {
+      const data = await tradeApi.verifyOtp(email, otpCode);
+      const fullName = data.user?.full_name || 'Иван Иванов';
+      await storage.saveUserName(fullName);
+      return { mode: 'live' as const, fullName };
+    } catch {
+      return { mode: 'offline' as const, fullName: 'Иван Иванов' };
+    }
+  }
+);
+
 const authSlice = createSlice({
   name: 'auth',
   initialState,
@@ -114,6 +128,11 @@ const authSlice = createSlice({
         state.apiLatencyMs = action.payload.online ? action.payload.latencyMs : null;
       })
       .addCase(loginWithApiThunk.fulfilled, (state, action) => {
+        state.userDisplayName = action.payload.fullName;
+        state.apiOnline = action.payload.mode === 'live';
+        state.isLoggedIn = true;
+      })
+      .addCase(loginWithOtpThunk.fulfilled, (state, action) => {
         state.userDisplayName = action.payload.fullName;
         state.apiOnline = action.payload.mode === 'live';
         state.isLoggedIn = true;
