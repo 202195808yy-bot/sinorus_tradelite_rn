@@ -1,16 +1,22 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
+import { storage } from '../services/storage';
 import { THEME } from '../theme/theme';
 
 export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const { lang, setLang, logout, activeOrg, setActiveOrg, syncQueue, serverUrl, updateServerUrl, apiOnline, apiLatencyMs, pingServer } = useApp();
   const [urlDraft, setUrlDraft] = useState(serverUrl);
+  const [bioBoundEmail, setBioBoundEmail] = useState<string | null>(null);
   const isZh = lang === 'zh';
   const pendingCount = syncQueue.filter((s) => s.status !== 'applied').length;
+
+  useEffect(() => {
+    storage.loadBiometricCreds().then((c) => setBioBoundEmail(c?.email ?? null));
+  }, []);
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
@@ -104,6 +110,33 @@ export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
               ? isZh ? `● 已连接 Django REST API (${apiLatencyMs ?? 0} ms)` : `● Подключено к Django API (${apiLatencyMs ?? 0} мс)`
               : isZh ? '● 当前处于离线/本地演示模式' : '● Автономный / демо-режим'}
           </Text>
+        </View>
+
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>{isZh ? '生物识别安全令牌 (CH-02)' : 'Биометрический токен (CH-02)'}</Text>
+          <View style={styles.orgRow}>
+            <Text style={styles.orgName}>
+              {bioBoundEmail
+                ? isZh ? `👆 已绑定指纹：${bioBoundEmail}` : `👆 Привязан: ${bioBoundEmail}`
+                : isZh ? '未绑定本机指纹（使用密码登录后自动绑定）' : 'Не привязан (привяжется после входа по паролю)'}
+            </Text>
+            {bioBoundEmail && (
+              <Pressable
+                onPress={async () => {
+                  await storage.clearBiometricCreds();
+                  setBioBoundEmail(null);
+                  Alert.alert(
+                    isZh ? '已解除指纹绑定' : 'Биометрия отвязана',
+                    isZh ? '本地加密指纹令牌已清除。' : 'Локальный биометрический токен удалён.'
+                  );
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '700', color: THEME.colors.error }}>
+                  {isZh ? '解绑' : 'Отвязать'}
+                </Text>
+              </Pressable>
+            )}
+          </View>
         </View>
 
         <Pressable style={styles.logoutBtn} onPress={logout}>

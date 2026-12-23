@@ -55,7 +55,10 @@ export const loginWithApiThunk = createAsyncThunk(
     try {
       const data = await tradeApi.login(email, password);
       const fullName = data.user?.full_name || 'Иван Иванов';
-      await storage.saveUserName(fullName);
+      await Promise.all([
+        storage.saveUserName(fullName),
+        storage.saveBiometricCreds(email, password),
+      ]);
       return { mode: 'live' as const, fullName };
     } catch (err: any) {
       if (err?.response) {

@@ -11,10 +11,12 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
+import * as LocalAuthentication from 'expo-local-authentication';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useApp } from '../context/AppContext';
 import { localizeApiMessage } from '../i18n/translations';
 import { DEFAULT_SERVER_URL } from '../services/apiClient';
+import { storage } from '../services/storage';
 import { tradeApi } from '../services/tradeApi';
 import { THEME } from '../theme/theme';
 import { UserRole } from '../types/models';
@@ -61,11 +63,49 @@ export const LoginScreen: React.FC = () => {
   const [showServerPanel, setShowServerPanel] = useState(false);
   const [pinging, setPinging] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [bioLoading, setBioLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [bioInfo, setBioInfo] = useState<{
+    hasHardware: boolean;
+    isEnrolled: boolean;
+    isFace: boolean;
+    boundEmail: string | null;
+  }>({ hasHardware: false, isEnrolled: false, isFace: false, boundEmail: null });
 
   useEffect(() => {
     setUrlInput(serverUrl);
   }, [serverUrl]);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const [hasHardware, isEnrolled, types, creds] = await Promise.all([
+          LocalAuthentication.hasHardwareAsync().catch(() => false),
+          LocalAuthentication.isEnrolledAsync().catch(() => false),
+          LocalAuthentication.supportedAuthenticationTypesAsync().catch(
+            (): LocalAuthentication.AuthenticationType[] => []
+          ),
+          storage.loadBiometricCreds(),
+        ]);
+        if (!active) return;
+        const isFace =
+          types.includes(LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION) &&
+          !types.includes(LocalAuthentication.AuthenticationType.FINGERPRINT);
+        setBioInfo({
+          hasHardware,
+          isEnrolled,
+          isFace,
+          boundEmail: creds?.email ?? null,
+        });
+      } catch {
+        // Ignore on unsupported environments
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (otpCooldown <= 0) return;
@@ -151,12 +191,76 @@ export const LoginScreen: React.FC = () => {
     );
   };
 
-  const handleBiometric = () => {
-    Alert.alert(
-      isZh ? '生物识别快速登录 (CH-02)' : 'Биометрический вход (CH-02)',
-      isZh ? '已通过本地加密令牌完成身份核验，正在进入工作台。' : 'Биометрическая проверка пройдена, вход выполнен.',
-      [{ text: isZh ? '进入系统' : 'Войти', onPress: () => setIsLoggedIn(true) }]
-    );
+  const handleBiometric = async () => {
+    setErrorMsg(null);
+    if (!bioInfo.hasHardware) {
+      Alert.alert(
+        isZh ? '设备不支持生物识别' : 'Биометрия не поддерживается',
+        isZh ? '当前设备未检测到指纹或面容识别传感器。' : 'На этом устройстве не обнаружен сканер отпечатка или Face ID.'
+      );
+      return;
+    }
+    if (!bioInfo.isEnrolled) {
+      Alert.alert(
+        isZh ? '未录入生物识别信息' : 'Биометрия не настроена',
+        isZh ? '请先在手机「系统设置 → 安全」中录入指纹或面容后再使用。' : 'Сначала добавьте отпечаток пальца или Face ID в настройках устройства.'
+      );
+      return;
+    }
+    const creds = await storage.loadBiometricCreds();
+    if (!creds) {
+      Alert.alert(
+        isZh ? '尚未绑定本机指纹令牌' : 'Аккаунт не привязан',
+        isZh
+          ? '请先使用企业账号和密码成功登录一次，系统将自动加密保存本机指纹令牌。'
+          : 'Сначала войдите один раз по паролю — приложение зашифрует и привяжет локальный токен.'
+      );
+      return;
+    }
+
+    setBioLoading(true);
+    try {
+      const auth = await LocalAuthentication.authenticateAsync({
+        promptMessage: isZh ? '验证指纹 / 面容以登录 SinoRus TradeLite' : 'Подтвердите вход в SinoRus TradeLite',
+        cancelLabel: isZh ? '取消' : 'Отмена',
+        fallbackLabel: isZh ? '使用系统锁屏密码' : 'Пароль устройства',
+        disableDeviceFallback: false,
+      });
+
+      if (!auth.success) {
+        if (auth.error !== 'user_cancel' && auth.error !== 'system_cancel' && auth.error !== 'app_cancel') {
+          setErrorMsg(isZh ? '生物识别验证未通过，请重试或改用密码登录' : 'Биометрическая проверка не пройдена. Повторите или введите пароль.');
+        }
+        return;
+      }
+
+      updateServerUrl(urlInput);
+      const res = await loginWithApi(creds.email, creds.password);
+      if (!res.ok) {
+        if (res.errorKind === 'auth') {
+          await storage.clearBiometricCreds();
+          setBioInfo((prev) => ({ ...prev, boundEmail: null }));
+          setErrorMsg(
+            isZh
+              ? '已绑定的账号密码已失效，请重新使用密码登录以更新指纹令牌'
+              : 'Сохранённые учётные данные устарели. Войдите по паролю заново.'
+          );
+        } else {
+          Alert.alert(
+            isZh ? '服务器暂不可达' : 'Сервер недоступен',
+            isZh
+              ? '已通过本机指纹核验，但当前无法连接服务器。是否进入离线演示模式？'
+              : 'Биометрия подтверждена, но сервер недоступен. Войти в офлайн-режим?',
+            [
+              { text: isZh ? '取消' : 'Отмена', style: 'cancel' },
+              { text: isZh ? '离线演示进入' : 'Офлайн-демо', onPress: () => setIsLoggedIn(true) },
+            ]
+          );
+        }
+      }
+    } finally {
+      setBioLoading(false);
+    }
   };
 
   return (
@@ -345,14 +449,32 @@ export const LoginScreen: React.FC = () => {
           </View>
 
           {/* Biometric Card (CH-02) */}
-          <Pressable style={styles.bioCard} onPress={handleBiometric}>
-            <View style={styles.bioCircle}>
-              <Text style={styles.bioCheck}>✓</Text>
+          <Pressable
+            style={[styles.bioCard, (!bioInfo.hasHardware || !bioInfo.isEnrolled) && styles.bioCardDisabled]}
+            onPress={handleBiometric}
+            disabled={bioLoading || loading}
+          >
+            <View style={[styles.bioCircle, (!bioInfo.hasHardware || !bioInfo.isEnrolled) && { backgroundColor: THEME.colors.textMuted }]}>
+              {bioLoading ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Text style={styles.bioCheck}>{bioInfo.isFace ? '🙂' : '👆'}</Text>
+              )}
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.bioTitle}>{isZh ? '生物识别快速登录 (CH-02)' : 'Биометрический вход (CH-02)'}</Text>
+              <Text style={[styles.bioTitle, (!bioInfo.hasHardware || !bioInfo.isEnrolled) && { color: THEME.colors.textSecondary }]}>
+                {bioInfo.isFace
+                  ? isZh ? '面容识别快速登录 (CH-02)' : 'Вход по Face ID (CH-02)'
+                  : isZh ? '指纹识别快速登录 (CH-02)' : 'Вход по отпечатку пальца (CH-02)'}
+              </Text>
               <Text style={styles.bioSub}>
-                {isZh ? '支持指纹识别 / 面部解锁 · 本地加密令牌' : 'Отпечаток / Face ID · локальный токен'}
+                {!bioInfo.hasHardware
+                  ? isZh ? '当前设备不支持生物识别硬件' : 'Устройство не поддерживает биометрию'
+                  : !bioInfo.isEnrolled
+                    ? isZh ? '系统未录入指纹/面容，请先在手机设置中添加' : 'Добавьте отпечаток в настройках телефона'
+                    : bioInfo.boundEmail
+                      ? isZh ? `已绑定 ${bioInfo.boundEmail} · 点击唤起指纹验证` : `Привязан ${bioInfo.boundEmail} · нажмите для входа`
+                      : isZh ? '首次密码登录后自动加密绑定本机指纹令牌' : 'Привяжется после первого входа по паролю'}
               </Text>
             </View>
           </Pressable>
@@ -511,6 +633,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
+  },
+  bioCardDisabled: {
+    backgroundColor: THEME.colors.surface,
+    borderColor: THEME.colors.border,
   },
   bioCircle: { width: 36, height: 36, borderRadius: 18, backgroundColor: THEME.colors.success, alignItems: 'center', justifyContent: 'center' },
   bioCheck: { color: '#FFFFFF', fontSize: 17, fontWeight: '800' },

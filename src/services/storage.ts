@@ -8,6 +8,7 @@ const KEYS = {
   LANG: 'sinorus_lang',
   USER_NAME: 'sinorus_user_name',
   SYNC_QUEUE: 'sinorus_sync_queue',
+  BIOMETRIC_CREDS: 'sinorus_bio_creds',
 };
 
 // In-memory fallback so storage never crashes in Expo Go / Web / Simulator
@@ -102,5 +103,27 @@ export const storage = {
     } catch {
       return null;
     }
+  },
+
+  async saveBiometricCreds(email: string, password: string) {
+    await safeSet(KEYS.BIOMETRIC_CREDS, JSON.stringify({ email, password }));
+  },
+
+  async loadBiometricCreds(): Promise<{ email: string; password: string } | null> {
+    const raw = await safeGet(KEYS.BIOMETRIC_CREDS);
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.email === 'string' && typeof parsed.password === 'string') {
+        return { email: parsed.email, password: parsed.password };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  },
+
+  async clearBiometricCreds() {
+    await safeDelete(KEYS.BIOMETRIC_CREDS);
   },
 };
