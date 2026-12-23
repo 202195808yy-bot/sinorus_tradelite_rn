@@ -27,6 +27,7 @@ import { ChatDetailScreen } from '../screens/ChatDetailScreen';
 import { OfflineSyncScreen } from '../screens/OfflineSyncScreen';
 import { MoreScreen } from '../screens/MoreScreen';
 import { FXCenterScreen } from '../screens/FXCenterScreen';
+import { TodosScreen } from '../screens/TodosScreen';
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
@@ -140,6 +141,7 @@ export const RootNavigator: React.FC = () => {
             <Stack.Screen name="ChatDetail" component={ChatDetailScreen} />
             <Stack.Screen name="OfflineSync" component={OfflineSyncScreen} />
             <Stack.Screen name="FXCenter" component={FXCenterScreen} />
+            <Stack.Screen name="Todos" component={TodosScreen} />
           </>
         )}
       </Stack.Navigator>

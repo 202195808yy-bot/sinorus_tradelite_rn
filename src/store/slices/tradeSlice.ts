@@ -10,10 +10,12 @@ import {
   MOCK_SHIPMENTS,
   MOCK_THREADS,
 } from '../../data/mockData';
+import { storage } from '../../services/storage';
 import { LiveFxRates, tradeApi } from '../../services/tradeApi';
 import {
   CatalogSku,
   ChatThread,
+  CustomTodoItem,
   DocumentItem,
   IncidentItem,
   OfferItem,
@@ -56,6 +58,8 @@ export interface TradeState {
   threads: ChatThread[];
   fxRates: LiveFxRates;
   dashboard: DashboardSummary | null;
+  completedTodoIds: string[];
+  customTodos: CustomTodoItem[];
   isLoading: boolean;
 }
 
@@ -78,8 +82,18 @@ const initialState: TradeState = {
     updatedAt: FX_RATES.updatedAt,
   },
   dashboard: null,
+  completedTodoIds: [],
+  customTodos: [],
   isLoading: false,
 };
+
+export const hydrateTodosThunk = createAsyncThunk('trade/hydrateTodos', async () => {
+  const [completedTodoIds, customTodos] = await Promise.all([
+    storage.loadCompletedTodos(),
+    storage.loadCustomTodos(),
+  ]);
+  return { completedTodoIds, customTodos };
+});
 
 export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', async () => {
   const health = await tradeApi.checkHealth();
@@ -336,9 +350,41 @@ const tradeSlice = createSlice({
     setSelectedSku(state, action: PayloadAction<CatalogSku>) {
       state.selectedSku = action.payload;
     },
+    toggleTodoDone(state, action: PayloadAction<string>) {
+      const id = action.payload;
+      if (state.completedTodoIds.includes(id)) {
+        state.completedTodoIds = state.completedTodoIds.filter((x) => x !== id);
+      } else {
+        state.completedTodoIds.push(id);
+      }
+      storage.saveCompletedTodos(state.completedTodoIds).catch(() => {});
+    },
+    restoreAllTodos(state) {
+      state.completedTodoIds = [];
+      storage.saveCompletedTodos([]).catch(() => {});
+    },
+    addCustomTodo(state, action: PayloadAction<Omit<CustomTodoItem, 'id' | 'createdAt'>>) {
+      const item: CustomTodoItem = {
+        ...action.payload,
+        id: `custom-${Date.now()}`,
+        createdAt: new Date().toTimeString().slice(0, 5),
+      };
+      state.customTodos.unshift(item);
+      storage.saveCustomTodos(state.customTodos).catch(() => {});
+    },
+    deleteCustomTodo(state, action: PayloadAction<string>) {
+      state.customTodos = state.customTodos.filter((t) => t.id !== action.payload);
+      state.completedTodoIds = state.completedTodoIds.filter((id) => id !== action.payload);
+      storage.saveCustomTodos(state.customTodos).catch(() => {});
+      storage.saveCompletedTodos(state.completedTodoIds).catch(() => {});
+    },
   },
   extraReducers: (builder) => {
     builder
+      .addCase(hydrateTodosThunk.fulfilled, (state, action) => {
+        state.completedTodoIds = action.payload.completedTodoIds;
+        state.customTodos = action.payload.customTodos;
+      })
       .addCase(refreshLiveDataThunk.pending, (state) => {
         state.isLoading = true;
       })
@@ -387,5 +433,11 @@ const tradeSlice = createSlice({
   },
 });
 
-export const { setSelectedSku } = tradeSlice.actions;
+export const {
+  setSelectedSku,
+  toggleTodoDone,
+  restoreAllTodos,
+  addCustomTodo,
+  deleteCustomTodo,
+} = tradeSlice.actions;
 export default tradeSlice.reducer;

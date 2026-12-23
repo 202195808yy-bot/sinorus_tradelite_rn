@@ -6,9 +6,10 @@ import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
 import { getRoleLabel } from '../i18n/translations';
 import { THEME } from '../theme/theme';
-import { UserRole } from '../types/models';
+import { TodoCategoryKey, UserRole } from '../types/models';
+import { buildCategorizedTodos } from '../utils/todoBuilder';
 
-type TodoCategory = 'all' | 'overdue' | 'rfq' | 'order' | 'doc' | 'finance';
+type TodoCategory = 'all' | TodoCategoryKey;
 
 interface QuickActionDef {
   ic: string;
@@ -155,13 +156,16 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     payments,
     documents,
     incidents,
+    customTodos,
+    completedTodoIds,
+    toggleTodoDone,
+    restoreAllTodos,
     isSyncing,
     refreshLiveData,
   } = useApp();
   const isZh = lang === 'zh';
   const [sectionTab, setSectionTab] = useState<'todo' | 'feed'>('todo');
   const [todoFilter, setTodoFilter] = useState<TodoCategory>('all');
-  const [doneIds, setDoneIds] = useState<string[]>([]);
 
   const pendingSync = syncQueue.filter((s) => s.status !== 'applied').length;
   const quickActions = useMemo(() => getQuickActionsForRole(role, pendingSync), [role, pendingSync]);
@@ -180,141 +184,27 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
       .reduce((sum, p) => sum + (p.amountCny || 0), 0);
   }, [dashboard, payments]);
 
-  // Synthesize real actionable categorized to-dos from live Redux/Django state
-  const allTodos = useMemo<ActionableTodo[]>(() => {
-    const items: ActionableTodo[] = [];
+  // Synthesize real actionable categorized to-dos from live Redux/Django state + custom todos
+  const allTodos = useMemo(
+    () =>
+      buildCategorizedTodos({
+        incidents,
+        documents,
+        payments,
+        orders,
+        syncQueue,
+        customTodos,
+        dashboard,
+        role,
+        isZh,
+      }),
+    [incidents, documents, payments, orders, syncQueue, customTodos, dashboard, role, isZh]
+  );
 
-    // 1. Open / in-progress incidents -> urgent/overdue
-    incidents
-      .filter((inc) => inc.status !== 'resolved')
-      .forEach((inc) => {
-        items.push({
-          id: `todo-inc-${inc.id}`,
-          category: 'overdue',
-          urgent: true,
-          priority: 1,
-          badgeLabel: isZh ? '紧急异常' : 'Инцидент',
-          badgeVariant: 'error',
-          title: isZh ? `处理异常：${inc.titleZh}` : `Инцидент: ${inc.titleRu}`,
-          meta: `${inc.orderNo} · ${isZh ? inc.reporterZh : inc.reporterRu} · ${inc.time}`,
-          targetRoute: 'Incidents',
-        });
-      });
-
-    // 2. Missing / expiring / pending documents -> doc (and urgent if missing/expiring)
-    documents
-      .filter((d) => d.status !== 'verified')
-      .forEach((d) => {
-        const isUrgent = d.status === 'missing' || d.status === 'expiring';
-        items.push({
-          id: `todo-doc-${d.id}`,
-          category: 'doc',
-          urgent: isUrgent,
-          priority: isUrgent ? 2 : 5,
-          badgeLabel:
-            d.status === 'missing'
-              ? isZh ? '单证缺失' : 'Нет док.'
-              : d.status === 'expiring'
-              ? isZh ? '即将到期' : 'Истекает'
-              : isZh ? '待审核' : 'На проверке',
-          badgeVariant: isUrgent ? 'error' : 'primary',
-          title:
-            d.status === 'missing'
-              ? isZh ? `补传单证：${d.titleZh}` : `Загрузить: ${d.titleRu}`
-              : isZh ? `核验单证：${d.titleZh}` : `Проверить: ${d.titleRu}`,
-          meta: `${d.orderNo} · ${d.code} · ${d.filename}`,
-          targetRoute: 'Documents',
-        });
-      });
-
-    // 3. Pending / submitted / disputed payments -> finance
-    payments
-      .filter((p) => p.status !== 'confirmed')
-      .forEach((p) => {
-        const isDisputed = p.status === 'disputed';
-        const isSubmitted = p.status === 'submitted';
-        items.push({
-          id: `todo-pay-${p.id}`,
-          category: 'finance',
-          urgent: isDisputed,
-          priority: isDisputed ? 2 : 3,
-          badgeLabel: isDisputed
-            ? isZh ? '款项争议' : 'Спор'
-            : isSubmitted
-            ? isZh ? '待确认到账' : 'Подтвердить'
-            : isZh ? '待付款' : 'К оплате',
-          badgeVariant: isDisputed ? 'error' : 'warning',
-          title: isSubmitted
-            ? isZh ? `核验到账：${p.number} (${formatCompactCny(p.amountCny, true)})` : `Подтвердить: ${p.number} (${formatCompactCny(p.amountCny, false)})`
-            : isZh ? `提交付款水单：${p.number} (${formatCompactCny(p.amountCny, true)})` : `Оплатить счёт: ${p.number} (${formatCompactCny(p.amountCny, false)})`,
-          meta: `${p.orderNo} · ${isZh ? p.counterpartyZh : p.counterpartyRu} · ${p.channel}`,
-          targetRoute: 'Payments',
-        });
-      });
-
-    // 4. Open RFQs / Supplier Quotes -> rfq
-    const openRfqCount = dashboard?.openRequests ?? 1;
-    if (openRfqCount > 0 && (role === 'R1_BUYER' || role === 'R2_SUPPLIER' || role === 'R6_ADMIN')) {
-      items.push({
-        id: 'todo-rfq-active',
-        category: 'rfq',
-        urgent: false,
-        priority: 4,
-        badgeLabel: isZh ? `询报价 (${openRfqCount})` : `RFQ (${openRfqCount})`,
-        badgeVariant: 'primary',
-        title:
-          role === 'R2_SUPPLIER'
-            ? isZh ? `有 ${openRfqCount} 笔采购询价待提交报价` : `Ожидают КП по ${openRfqCount} запросам RFQ`
-            : isZh ? `对比供应商报价并确认中标方案` : `Сравнить КП поставщиков и выбрать победителя`,
-        meta: isZh ? '支持 CNY/RUB 实时折算与交期排序' : 'Сравнение в CNY/RUB и по срокам поставки',
-        targetRoute: role === 'R2_SUPPLIER' ? 'SupplierQuote' : 'CompareOffers',
-      });
-    }
-
-    // 5. Active orders needing execution / customs / delivery -> order
-    orders
-      .filter((o) => o.status !== 'delivered')
-      .slice(0, 4)
-      .forEach((o) => {
-        const isCustoms = o.status === 'customs';
-        items.push({
-          id: `todo-ord-${o.id}`,
-          category: 'order',
-          urgent: o.incidentsCount > 0,
-          priority: isCustoms ? 4 : 6,
-          badgeLabel: isCustoms
-            ? isZh ? '口岸清关' : 'Таможня'
-            : isZh ? `履约 ${o.stageCurrent}/${o.stageTotal}` : `Этап ${o.stageCurrent}/${o.stageTotal}`,
-          badgeVariant: isCustoms ? 'warning' : 'primary',
-          title: isZh ? `跟进订单：${o.titleZh}` : `Заказ: ${o.titleRu}`,
-          meta: `${o.number} · ${isZh ? o.supplierZh : o.supplierRu} · ETA ${o.eta}`,
-          targetRoute: 'OrderDetail',
-          targetParams: { orderNo: o.number },
-        });
-      });
-
-    // 6. Pending / conflict offline sync items -> order
-    syncQueue
-      .filter((op) => op.status !== 'applied')
-      .forEach((op) => {
-        const isConflict = op.status === 'conflict';
-        items.push({
-          id: `todo-sync-${op.id}`,
-          category: 'order',
-          urgent: isConflict,
-          priority: isConflict ? 2 : 5,
-          badgeLabel: isConflict ? (isZh ? '同步冲突' : 'Конфликт') : isZh ? '离线待发' : 'Офлайн',
-          badgeVariant: isConflict ? 'error' : 'warning',
-          title: isZh ? `离线同步：${op.titleZh}` : `Офлайн-синк: ${op.titleRu}`,
-          meta: `${op.orderNo} · ${op.time}`,
-          targetRoute: 'OfflineSync',
-        });
-      });
-
-    return items.sort((a, b) => a.priority - b.priority);
-  }, [incidents, documents, payments, orders, syncQueue, dashboard, role, isZh]);
-
-  const activeTodos = useMemo(() => allTodos.filter((t) => !doneIds.includes(t.id)), [allTodos, doneIds]);
+  const activeTodos = useMemo(
+    () => allTodos.filter((t) => !completedTodoIds.includes(t.id)),
+    [allTodos, completedTodoIds]
+  );
 
   const filteredTodos = useMemo(() => {
     if (todoFilter === 'all') return activeTodos;
@@ -338,14 +228,14 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   ];
 
   const liveEvents = dashboard?.recentEvents ?? [];
-  const attentionCount = Math.max(activeTodos.length, (dashboard?.attentionRequired ?? 0) - doneIds.length);
+  const attentionCount = Math.max(activeTodos.length, (dashboard?.attentionRequired ?? 0) - completedTodoIds.length);
   const urgentCount = activeTodos.filter((t) => t.urgent || t.category === 'overdue').length;
   const openRfqCount = dashboard?.openRequests ?? 1;
   const activeOrdersCount = dashboard?.activeOrders ?? orders.length;
   const riskTotal = expiringDocsCount + openIncidentsCount;
 
   const markDone = (id: string) => {
-    setDoneIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    toggleTodoDone(id);
   };
 
   return (
@@ -491,19 +381,30 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
               })}
             </ScrollView>
 
-            {/* Completed Restore Bar */}
-            {doneIds.length > 0 && (
+            {/* Completed Restore Bar + Full Todo Center Link */}
+            <View style={styles.rowBetween}>
+              <Pressable onPress={() => navigation.navigate('Todos', { category: todoFilter, openCreate: true })}>
+                <Text style={styles.restoreLink}>+ {isZh ? '新建待办' : 'Новая задача'}</Text>
+              </Pressable>
+              <Pressable onPress={() => navigation.navigate('Todos', { category: todoFilter })}>
+                <Text style={styles.restoreLink}>
+                  {isZh ? `全部待办中心 (${activeTodos.length}) →` : `Все задачи (${activeTodos.length}) →`}
+                </Text>
+              </Pressable>
+            </View>
+
+            {completedTodoIds.length > 0 && (
               <View style={styles.doneBanner}>
                 <Text style={styles.doneBannerText}>
-                  {isZh ? `已标为完成：${doneIds.length} 项` : `Отмечено выполненными: ${doneIds.length}`}
+                  {isZh ? `已标为完成：${completedTodoIds.length} 项（已持久化）` : `Выполнено: ${completedTodoIds.length}`}
                 </Text>
-                <Pressable onPress={() => setDoneIds([])}>
+                <Pressable onPress={restoreAllTodos}>
                   <Text style={styles.restoreLink}>{isZh ? '全部恢复' : 'Восстановить'}</Text>
                 </Pressable>
               </View>
             )}
 
-            {/* Actionable To-Do Cards */}
+            {/* Actionable To-Do Cards (top 4 preview on workspace, full list in TodosScreen) */}
             {filteredTodos.length === 0 ? (
               <View style={styles.emptyCard}>
                 <Text style={styles.emptyText}>
@@ -511,7 +412,7 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                 </Text>
               </View>
             ) : (
-              filteredTodos.map((item) => (
+              filteredTodos.slice(0, 4).map((item) => (
                 <View
                   key={item.id}
                   style={[
@@ -534,14 +435,16 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                   </View>
                   <Text style={styles.taskTitle}>{item.title}</Text>
                   <Text style={styles.taskMeta}>{item.meta}</Text>
-                  <View style={styles.cardFooter}>
-                    <Pressable
-                      style={styles.goBtn}
-                      onPress={() => navigation.navigate(item.targetRoute, item.targetParams)}
-                    >
-                      <Text style={styles.goBtnText}>{isZh ? '立即处理 →' : 'Перейти к задаче →'}</Text>
-                    </Pressable>
-                  </View>
+                  {item.targetRoute && (
+                    <View style={styles.cardFooter}>
+                      <Pressable
+                        style={styles.goBtn}
+                        onPress={() => navigation.navigate(item.targetRoute, item.targetParams)}
+                      >
+                        <Text style={styles.goBtnText}>{isZh ? '立即处理 →' : 'Перейти к задаче →'}</Text>
+                      </Pressable>
+                    </View>
+                  )}
                 </View>
               ))
             )}

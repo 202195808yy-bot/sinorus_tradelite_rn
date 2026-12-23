@@ -6,7 +6,7 @@ import { setOnSessionExpired } from './src/services/apiClient';
 import { store, useAppDispatch } from './src/store';
 import { hydrateSessionThunk, logout, pingServerThunk } from './src/store/slices/authSlice';
 import { hydrateSyncQueueThunk } from './src/store/slices/syncSlice';
-import { refreshLiveDataThunk } from './src/store/slices/tradeSlice';
+import { hydrateTodosThunk, refreshLiveDataThunk } from './src/store/slices/tradeSlice';
 import { RootNavigator } from './src/navigation/RootNavigator';
 
 function Bootstrapper() {
@@ -19,7 +19,7 @@ function Bootstrapper() {
     (async () => {
       try {
         const res = await dispatch(hydrateSessionThunk()).unwrap();
-        await dispatch(hydrateSyncQueueThunk());
+        await Promise.all([dispatch(hydrateSyncQueueThunk()), dispatch(hydrateTodosThunk())]);
         if (res.hasToken) {
           dispatch(pingServerThunk());
           dispatch(refreshLiveDataThunk());

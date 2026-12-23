@@ -1,5 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
-import { Lang, SyncOperation } from '../types/models';
+import { CustomTodoItem, Lang, SyncOperation } from '../types/models';
 
 const KEYS = {
   ACCESS: 'sinorus_jwt_access',
@@ -9,6 +9,8 @@ const KEYS = {
   USER_NAME: 'sinorus_user_name',
   SYNC_QUEUE: 'sinorus_sync_queue',
   BIOMETRIC_CREDS: 'sinorus_bio_creds',
+  DONE_TODOS: 'sinorus_done_todos',
+  CUSTOM_TODOS: 'sinorus_custom_todos',
 };
 
 // In-memory fallback so storage never crashes in Expo Go / Web / Simulator
@@ -125,5 +127,45 @@ export const storage = {
 
   async clearBiometricCreds() {
     await safeDelete(KEYS.BIOMETRIC_CREDS);
+  },
+
+  async saveCompletedTodos(ids: string[]) {
+    const serialized = JSON.stringify(ids.slice(0, 60));
+    if (serialized.length < 1900) {
+      await safeSet(KEYS.DONE_TODOS, serialized);
+    } else {
+      memStore.set(KEYS.DONE_TODOS, serialized);
+    }
+  },
+
+  async loadCompletedTodos(): Promise<string[]> {
+    const raw = await safeGet(KEYS.DONE_TODOS);
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async saveCustomTodos(items: CustomTodoItem[]) {
+    const serialized = JSON.stringify(items.slice(0, 30));
+    if (serialized.length < 1900) {
+      await safeSet(KEYS.CUSTOM_TODOS, serialized);
+    } else {
+      memStore.set(KEYS.CUSTOM_TODOS, serialized);
+    }
+  },
+
+  async loadCustomTodos(): Promise<CustomTodoItem[]> {
+    const raw = await safeGet(KEYS.CUSTOM_TODOS);
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
   },
 };

@@ -191,3 +191,14 @@ export interface SyncOperation {
   localVal?: string;
   serverVal?: string;
 }
+
+export type TodoCategoryKey = 'overdue' | 'rfq' | 'order' | 'doc' | 'finance';
+
+export interface CustomTodoItem {
+  id: string;
+  title: string;
+  category: TodoCategoryKey;
+  orderNo?: string;
+  urgent: boolean;
+  createdAt: string;
+}

@@ -20,14 +20,18 @@ import {
   syncNowThunk,
 } from '../store/slices/syncSlice';
 import {
+  addCustomTodo as addCustomTodoAction,
   confirmPaymentThunk,
   createRfqThunk,
+  deleteCustomTodo as deleteCustomTodoAction,
   refreshLiveDataThunk,
   reportIncidentThunk,
+  restoreAllTodos as restoreAllTodosAction,
   setSelectedSku as setSelectedSkuAction,
   submitPaymentProofThunk,
+  toggleTodoDone as toggleTodoDoneAction,
 } from '../store/slices/tradeSlice';
-import { CatalogSku, IncidentItem, Lang, SyncOperation, TransportMode, UserRole } from '../types/models';
+import { CatalogSku, CustomTodoItem, IncidentItem, Lang, SyncOperation, TransportMode, UserRole } from '../types/models';
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => <>{children}</>;
 
@@ -77,6 +81,12 @@ export function useApp() {
     isSyncing: sync.isSyncing || trade.isLoading,
     fxRates: trade.fxRates,
     dashboard: trade.dashboard,
+    completedTodoIds: trade.completedTodoIds,
+    customTodos: trade.customTodos,
+    toggleTodoDone: (id: string) => dispatch(toggleTodoDoneAction(id)),
+    restoreAllTodos: () => dispatch(restoreAllTodosAction()),
+    addCustomTodo: (todo: Omit<CustomTodoItem, 'id' | 'createdAt'>) => dispatch(addCustomTodoAction(todo)),
+    deleteCustomTodo: (id: string) => dispatch(deleteCustomTodoAction(id)),
     catalogSkus: trade.catalogSkus,
     offers: trade.offers,
     orders: trade.orders,
