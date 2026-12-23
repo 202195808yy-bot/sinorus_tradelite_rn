@@ -1,24 +1,89 @@
 import React, { useMemo, useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet } from 'react-native';
+import {
+  View,
+  Text,
+  TextInput,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  RefreshControl,
+  Image,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
-import { CATALOG_SKUS, CATEGORIES, TRANSPORT_META } from '../data/mockData';
+import { CATEGORIES, TRANSPORT_META } from '../data/mockData';
 import { THEME } from '../theme/theme';
 
+type SortKey = 'default' | 'price_asc' | 'lead_asc' | 'moq_asc';
+
 export const CatalogPickerScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang, selectedSku, setSelectedSku } = useApp();
+  const {
+    lang,
+    catalogSkus,
+    selectedSku,
+    setSelectedSku,
+    fxRates,
+    apiOnline,
+    isSyncing,
+    refreshLiveData,
+  } = useApp();
   const isZh = lang === 'zh';
+
   const [query, setQuery] = useState('');
   const [parentCat, setParentCat] = useState<string>('ALL');
   const [subCat, setSubCat] = useState<string>('ALL');
+  const [sortBy, setSortBy] = useState<SortKey>('default');
 
-  const activeParent = CATEGORIES.find((c) => c.code === parentCat);
+  // Dynamically build 2-level categories from live catalogSkus (with fallback names from CATEGORIES)
+  const level1Cats = useMemo(() => {
+    const map = new Map<string, { code: string; zh: string; ru: string; count: number }>();
+    catalogSkus.forEach((sku) => {
+      const code = sku.parentCat || 'OTHER';
+      const fallback = CATEGORIES.find((c) => c.code === code);
+      const prev = map.get(code);
+      if (prev) {
+        prev.count += 1;
+      } else {
+        map.set(code, {
+          code,
+          zh: sku.parentCatZh || fallback?.zh || code,
+          ru: sku.parentCatRu || fallback?.ru || code,
+          count: 1,
+        });
+      }
+    });
+    return Array.from(map.values());
+  }, [catalogSkus]);
+
+  const level2Cats = useMemo(() => {
+    if (parentCat === 'ALL') return [];
+    const map = new Map<string, { code: string; zh: string; ru: string; count: number }>();
+    const parentFallback = CATEGORIES.find((c) => c.code === parentCat);
+    catalogSkus
+      .filter((sku) => sku.parentCat === parentCat && sku.subCat && sku.subCat !== parentCat)
+      .forEach((sku) => {
+        const code = sku.subCat;
+        const subFallback = parentFallback?.subCategories?.find((sc) => sc.code === code);
+        const prev = map.get(code);
+        if (prev) {
+          prev.count += 1;
+        } else {
+          map.set(code, {
+            code,
+            zh: sku.subCatZh || subFallback?.zh || code,
+            ru: sku.subCatRu || subFallback?.ru || code,
+            count: 1,
+          });
+        }
+      });
+    return Array.from(map.values());
+  }, [catalogSkus, parentCat]);
 
   const filteredSkus = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return CATALOG_SKUS.filter((sku) => {
+    const list = catalogSkus.filter((sku) => {
       const okParent = parentCat === 'ALL' || sku.parentCat === parentCat;
       const okSub = subCat === 'ALL' || sku.subCat === subCat;
       const okQuery =
@@ -26,23 +91,69 @@ export const CatalogPickerScreen: React.FC<{ navigation: any }> = ({ navigation 
         sku.titleZh.toLowerCase().includes(q) ||
         sku.titleRu.toLowerCase().includes(q) ||
         sku.hsCode.toLowerCase().includes(q) ||
-        sku.code.toLowerCase().includes(q);
+        sku.code.toLowerCase().includes(q) ||
+        (sku.supplierZh || '').toLowerCase().includes(q) ||
+        (sku.supplierRu || '').toLowerCase().includes(q) ||
+        (sku.specsZh || '').toLowerCase().includes(q) ||
+        (sku.specsRu || '').toLowerCase().includes(q);
       return okParent && okSub && okQuery;
     });
-  }, [query, parentCat, subCat]);
+
+    if (sortBy === 'price_asc') {
+      return [...list].sort((a, b) => a.refPriceCny - b.refPriceCny);
+    }
+    if (sortBy === 'lead_asc') {
+      return [...list].sort((a, b) => (a.leadDays ?? 14) - (b.leadDays ?? 14));
+    }
+    if (sortBy === 'moq_asc') {
+      return [...list].sort((a, b) => a.moq - b.moq);
+    }
+    return list;
+  }, [catalogSkus, query, parentCat, subCat, sortBy]);
+
+  const sortOptions: { k: SortKey; zh: string; ru: string }[] = [
+    { k: 'default', zh: '综合', ru: 'По умолч.' },
+    { k: 'price_asc', zh: '价格 ↑', ru: 'Цена ↑' },
+    { k: 'lead_asc', zh: '交期最快', ru: 'Срок ↑' },
+    { k: 'moq_asc', zh: 'MOQ 最低', ru: 'MOQ ↑' },
+  ];
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
       <HeaderBar title={isZh ? '中俄商品目录库' : 'Каталог товаров'} onBack={() => navigation.goBack()} />
-      <ScrollView contentContainerStyle={styles.body}>
-        <TextInput
-          style={styles.searchInput}
-          value={query}
-          onChangeText={setQuery}
-          placeholder={isZh ? '🔍 搜索商品名、HS 编码、型号或产地…' : '🔍 Поиск по названию, ТН ВЭД, коду…'}
-          placeholderTextColor={THEME.colors.textSecondary}
-        />
 
+      <ScrollView
+        contentContainerStyle={styles.body}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={refreshLiveData} />}
+      >
+        {/* Search Bar */}
+        <View style={styles.searchRow}>
+          <TextInput
+            style={styles.searchInput}
+            value={query}
+            onChangeText={setQuery}
+            placeholder={isZh ? '🔍 搜索商品名、HS 编码、供应商或规格…' : '🔍 Название, ТН ВЭД, поставщик…'}
+            placeholderTextColor={THEME.colors.textSecondary}
+          />
+          {query.length > 0 && (
+            <Pressable style={styles.clearBtn} onPress={() => setQuery('')}>
+              <Text style={styles.clearBtnText}>✕</Text>
+            </Pressable>
+          )}
+        </View>
+
+        {/* Live Catalog Status + FX Reference */}
+        <View style={styles.metaBar}>
+          <Text style={styles.metaText}>
+            {apiOnline
+              ? isZh ? `● 已同步后端商品库 (${catalogSkus.length} SKU)` : `● Каталог Django API (${catalogSkus.length} SKU)`
+              : isZh ? `● 本地目录模板 (${catalogSkus.length} SKU)` : `● Локальный каталог (${catalogSkus.length} SKU)`}
+          </Text>
+          <Text style={styles.fxMini}>1 ¥ = {fxRates.cnyToRub.toFixed(2)} ₽</Text>
+        </View>
+
+        {/* Level 1 Categories */}
         <Text style={styles.sectionLabel}>{isZh ? '一级商品大类' : 'Категории (Уровень 1)'}</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
           <Pressable
@@ -53,10 +164,10 @@ export const CatalogPickerScreen: React.FC<{ navigation: any }> = ({ navigation 
             }}
           >
             <Text style={[styles.chipText, parentCat === 'ALL' && styles.chipTextActive]}>
-              {isZh ? '全部 (246)' : 'Все (246)'}
+              {isZh ? `全部 (${catalogSkus.length})` : `Все (${catalogSkus.length})`}
             </Text>
           </Pressable>
-          {CATEGORIES.map((c) => {
+          {level1Cats.map((c) => {
             const act = parentCat === c.code;
             return (
               <Pressable
@@ -67,13 +178,16 @@ export const CatalogPickerScreen: React.FC<{ navigation: any }> = ({ navigation 
                   setSubCat('ALL');
                 }}
               >
-                <Text style={[styles.chipText, act && styles.chipTextActive]}>{isZh ? c.zh : c.ru}</Text>
+                <Text style={[styles.chipText, act && styles.chipTextActive]}>
+                  {isZh ? `${c.zh} (${c.count})` : `${c.ru} (${c.count})`}
+                </Text>
               </Pressable>
             );
           })}
         </ScrollView>
 
-        {activeParent?.subCategories && (
+        {/* Level 2 Subcategories */}
+        {level2Cats.length > 0 && (
           <>
             <Text style={styles.sectionLabel}>{isZh ? '二级细分类目' : 'Подкатегории (Уровень 2)'}</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
@@ -82,11 +196,13 @@ export const CatalogPickerScreen: React.FC<{ navigation: any }> = ({ navigation 
                   {isZh ? '全部子类' : 'Все'}
                 </Text>
               </Pressable>
-              {activeParent.subCategories.map((sc) => {
+              {level2Cats.map((sc) => {
                 const act = subCat === sc.code;
                 return (
                   <Pressable key={sc.code} style={[styles.subChip, act && styles.subChipActive]} onPress={() => setSubCat(sc.code)}>
-                    <Text style={[styles.subChipText, act && styles.subChipTextActive]}>{isZh ? sc.zh : sc.ru}</Text>
+                    <Text style={[styles.subChipText, act && styles.subChipTextActive]}>
+                      {isZh ? `${sc.zh} (${sc.count})` : `${sc.ru} (${sc.count})`}
+                    </Text>
                   </Pressable>
                 );
               })}
@@ -94,50 +210,130 @@ export const CatalogPickerScreen: React.FC<{ navigation: any }> = ({ navigation 
           </>
         )}
 
-        {filteredSkus.map((sku) => {
-          const isSelected = selectedSku.id === sku.id;
-          const tm = TRANSPORT_META[sku.recommendedMode];
-          return (
-            <Pressable
-              key={sku.id}
-              style={[styles.card, isSelected && styles.cardSelected]}
-              onPress={() => setSelectedSku(sku)}
-            >
-              <View style={styles.rowBetween}>
-                <Text style={styles.codeText}>
-                  {sku.code} · {isZh ? `HS ${sku.hsCode}` : `ТН ВЭД ${sku.hsCode}`}
-                </Text>
-                <StatusPill label={isZh ? `现货 ${sku.factoriesCount} 厂` : `${sku.factoriesCount} фабр.`} variant="success" />
-              </View>
-              <Text style={styles.title}>{isZh ? sku.titleZh : sku.titleRu}</Text>
-              <Text style={styles.price}>
-                {isZh
-                  ? `参考价 ¥ ${sku.refPriceCny} / ${sku.unitZh} · MOQ ${sku.moq} ${sku.unitZh}`
-                  : `Ориентир ¥ ${sku.refPriceCny} / ${sku.unitRu} · MOQ ${sku.moq} ${sku.unitRu}`}
-              </Text>
-              <Text style={styles.transportHint}>
-                {tm.icon} {isZh ? `推荐运输：${tm.zh} · 起运：${sku.originZh}` : `Транспорт: ${tm.ru} · ${sku.originRu}`}
-              </Text>
-            </Pressable>
-          );
-        })}
-
-        <Pressable style={styles.primaryBtn} onPress={() => navigation.navigate('CreateRFQ')}>
-          <Text style={styles.primaryBtnText}>
-            {isZh
-              ? `使用所选模板创建询价单 (${selectedSku.titleZh.slice(0, 8)}) →`
-              : `Создать RFQ по выбранному SKU →`}
+        {/* Sort Bar */}
+        <View style={styles.sortRow}>
+          <Text style={styles.countText}>
+            {isZh ? `匹配 ${filteredSkus.length} 项` : `Найдено: ${filteredSkus.length}`}
           </Text>
-        </Pressable>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+            {sortOptions.map((opt) => {
+              const act = sortBy === opt.k;
+              return (
+                <Pressable
+                  key={opt.k}
+                  style={[styles.sortChip, act && styles.sortChipActive]}
+                  onPress={() => setSortBy(opt.k)}
+                >
+                  <Text style={[styles.sortText, act && styles.sortTextActive]}>
+                    {isZh ? opt.zh : opt.ru}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+
+        {/* SKU List */}
+        {filteredSkus.length === 0 ? (
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyText}>
+              {isZh ? '未找到匹配商品，请调整关键词或切换类目' : 'Товары не найдены. Измените запрос или категорию.'}
+            </Text>
+          </View>
+        ) : (
+          filteredSkus.map((sku) => {
+            const isSelected = selectedSku.id === sku.id;
+            const tm = TRANSPORT_META[sku.recommendedMode];
+            const rubPrice = Math.round(sku.refPriceCny * fxRates.cnyToRub);
+            const specs = isZh ? sku.specsZh : sku.specsRu;
+            const supplier = isZh ? sku.supplierZh || sku.originZh : sku.supplierRu || sku.originRu;
+            return (
+              <Pressable
+                key={sku.id}
+                style={[styles.card, isSelected && styles.cardSelected]}
+                onPress={() => setSelectedSku(sku)}
+              >
+                <View style={styles.cardTopRow}>
+                  {sku.photoUrl ? (
+                    <Image source={{ uri: sku.photoUrl }} style={styles.thumb} />
+                  ) : (
+                    <View style={styles.thumbPlaceholder}>
+                      <Text style={{ fontSize: 20 }}>{tm.icon}</Text>
+                    </View>
+                  )}
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <View style={styles.rowBetween}>
+                      <Text style={styles.codeText} numberOfLines={1}>
+                        {sku.code} · {isZh ? `HS ${sku.hsCode}` : `ТН ВЭД ${sku.hsCode}`}
+                      </Text>
+                      <StatusPill
+                        label={
+                          sku.leadDays
+                            ? isZh ? `交期 ${sku.leadDays} 天` : `${sku.leadDays} дн.`
+                            : isZh ? `现货 ${sku.factoriesCount} 厂` : `${sku.factoriesCount} фабр.`
+                        }
+                        variant={isSelected ? 'primary' : 'success'}
+                      />
+                    </View>
+                    <Text style={styles.title} numberOfLines={2}>
+                      {isZh ? sku.titleZh : sku.titleRu}
+                    </Text>
+                    <Text style={styles.supplierText} numberOfLines={1}>
+                      🏭 {supplier}
+                      {sku.qualityGrade ? ` · ${sku.qualityGrade}` : ''}
+                    </Text>
+                  </View>
+                </View>
+
+                {Boolean(specs) && (
+                  <Text style={styles.specsText} numberOfLines={2}>
+                    {specs}
+                  </Text>
+                )}
+
+                <View style={styles.priceRow}>
+                  <Text style={styles.price}>
+                    ¥ {sku.refPriceCny.toLocaleString('en-US')} / {isZh ? sku.unitZh : sku.unitRu}
+                  </Text>
+                  <Text style={styles.rubPrice}>
+                    ≈ {rubPrice.toLocaleString('en-US')} ₽
+                  </Text>
+                  <Text style={styles.moqText}>
+                    MOQ {sku.moq} {isZh ? sku.unitZh : sku.unitRu}
+                  </Text>
+                </View>
+
+                <Text style={styles.transportHint}>
+                  {tm.icon} {isZh ? `推荐运输：${tm.zh}` : `Реком. транспорт: ${tm.ru}`}
+                </Text>
+              </Pressable>
+            );
+          })
+        )}
       </ScrollView>
+
+      {/* Sticky Bottom Action Bar */}
+      <View style={styles.bottomBar}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.selectedLabel}>{isZh ? '已选询价模板' : 'Выбранный SKU'}</Text>
+          <Text style={styles.selectedTitle} numberOfLines={1}>
+            {isZh ? selectedSku.titleZh : selectedSku.titleRu}
+          </Text>
+        </View>
+        <Pressable style={styles.primaryBtn} onPress={() => navigation.navigate('CreateRFQ')}>
+          <Text style={styles.primaryBtnText}>{isZh ? '发起询价 →' : 'Создать RFQ →'}</Text>
+        </Pressable>
+      </View>
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: THEME.colors.background },
-  body: { padding: 16, gap: 10, paddingBottom: 32 },
+  body: { padding: 16, gap: 10, paddingBottom: 24 },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   searchInput: {
+    flex: 1,
     backgroundColor: THEME.colors.surface,
     borderWidth: 1,
     borderColor: THEME.colors.border,
@@ -147,11 +343,33 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     color: THEME.colors.text,
   },
-  sectionLabel: { fontSize: 12, fontWeight: '700', color: THEME.colors.textSecondary, marginTop: 4 },
+  clearBtn: {
+    width: 36,
+    height: 44,
+    borderRadius: 10,
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  clearBtnText: { fontSize: 14, fontWeight: '700', color: THEME.colors.textSecondary },
+  metaBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: THEME.colors.highlightBg,
+    borderRadius: 9,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+  },
+  metaText: { fontSize: 11.5, fontWeight: '700', color: THEME.colors.primary },
+  fxMini: { fontSize: 11.5, fontWeight: '800', color: THEME.colors.primary },
+  sectionLabel: { fontSize: 12, fontWeight: '700', color: THEME.colors.textSecondary, marginTop: 2 },
   chipRow: { gap: 8, paddingVertical: 2 },
   chip: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
     borderRadius: 999,
     backgroundColor: THEME.colors.surface,
     borderWidth: 1,
@@ -171,28 +389,78 @@ const styles = StyleSheet.create({
   subChipActive: { backgroundColor: THEME.colors.highlightBg, borderColor: THEME.colors.primary },
   subChipText: { fontSize: 12, fontWeight: '600', color: THEME.colors.textSecondary },
   subChipTextActive: { color: THEME.colors.primary },
+  sortRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  countText: { fontSize: 12, fontWeight: '700', color: THEME.colors.textSecondary },
+  sortChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  sortChipActive: { backgroundColor: THEME.colors.highlightBg, borderColor: THEME.colors.primary },
+  sortText: { fontSize: 11.5, fontWeight: '600', color: THEME.colors.textSecondary },
+  sortTextActive: { color: THEME.colors.primary, fontWeight: '800' },
+  emptyCard: {
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 13,
+    padding: 20,
+    alignItems: 'center',
+  },
+  emptyText: { fontSize: 13, color: THEME.colors.textSecondary, textAlign: 'center' },
   card: {
     backgroundColor: THEME.colors.surface,
     borderWidth: 1,
     borderColor: THEME.colors.border,
     borderRadius: 14,
-    padding: 14,
-    gap: 5,
+    padding: 13,
+    gap: 6,
   },
   cardSelected: { backgroundColor: THEME.colors.highlightBg, borderColor: THEME.colors.primary, borderWidth: 1.6 },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  codeText: { fontSize: 11, fontWeight: '700', color: THEME.colors.primary },
-  title: { fontSize: 14.5, fontWeight: '800', color: THEME.colors.text },
-  price: { fontSize: 12.5, fontWeight: '600', color: THEME.colors.text },
+  cardTopRow: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
+  thumb: { width: 58, height: 58, borderRadius: 10, backgroundColor: THEME.colors.background },
+  thumbPlaceholder: {
+    width: 58,
+    height: 58,
+    borderRadius: 10,
+    backgroundColor: THEME.colors.background,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 },
+  codeText: { fontSize: 11, fontWeight: '700', color: THEME.colors.primary, flex: 1 },
+  title: { fontSize: 14, fontWeight: '800', color: THEME.colors.text },
+  supplierText: { fontSize: 11.5, color: THEME.colors.textSecondary },
+  specsText: { fontSize: 11.5, color: THEME.colors.textSecondary, lineHeight: 16 },
+  priceRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' },
+  price: { fontSize: 14, fontWeight: '800', color: THEME.colors.primary },
+  rubPrice: { fontSize: 12, fontWeight: '700', color: THEME.colors.success },
+  moqText: { fontSize: 11.5, fontWeight: '600', color: THEME.colors.textSecondary },
   transportHint: { fontSize: 11.5, fontWeight: '600', color: THEME.colors.rail },
+  bottomBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: THEME.colors.surface,
+    borderTopWidth: 1,
+    borderTopColor: THEME.colors.border,
+  },
+  selectedLabel: { fontSize: 10.5, fontWeight: '700', color: THEME.colors.textSecondary },
+  selectedTitle: { fontSize: 13.5, fontWeight: '800', color: THEME.colors.text, marginTop: 1 },
   primaryBtn: {
-    marginTop: 8,
-    minHeight: 48,
-    borderRadius: 13,
+    minHeight: 44,
+    borderRadius: 12,
     backgroundColor: THEME.colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 16,
+    paddingHorizontal: 18,
   },
-  primaryBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  primaryBtnText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '800' },
 });

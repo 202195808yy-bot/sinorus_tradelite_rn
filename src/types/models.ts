@@ -38,6 +38,10 @@ export interface CatalogSku {
   hsCode: string;
   parentCat: string;
   subCat: string;
+  parentCatZh?: string;
+  parentCatRu?: string;
+  subCatZh?: string;
+  subCatRu?: string;
   titleZh: string;
   titleRu: string;
   refPriceCny: number;
@@ -48,6 +52,13 @@ export interface CatalogSku {
   originZh: string;
   originRu: string;
   factoriesCount: number;
+  supplierZh?: string;
+  supplierRu?: string;
+  specsZh?: string;
+  specsRu?: string;
+  leadDays?: number;
+  qualityGrade?: string;
+  photoUrl?: string;
 }
 
 export interface TaskItem {

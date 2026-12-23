@@ -99,15 +99,59 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
   const health = await tradeApi.checkHealth();
   if (!health.online) return { online: false };
 
-  const [liveFx, rawDashboard, rawOrders, rawIncidents, rawDocs, rawPayments, rawShipments] = await Promise.all([
+  const [liveFx, rawDashboard, rawCatalog, rawOrders, rawIncidents, rawDocs, rawPayments, rawShipments] = await Promise.all([
     tradeApi.fetchFxRates().catch(() => null),
     tradeApi.fetchDashboard().catch(() => null),
+    tradeApi.fetchCatalog().catch(() => null),
     tradeApi.fetchOrders().catch(() => null),
     tradeApi.fetchIncidents().catch(() => null),
     tradeApi.fetchDocuments().catch(() => null),
     tradeApi.fetchPayments().catch(() => null),
     tradeApi.fetchShipments().catch(() => null),
   ]);
+
+  const mappedCatalog: CatalogSku[] | null =
+    Array.isArray(rawCatalog) && rawCatalog.length > 0
+      ? rawCatalog.map((p: any, idx: number) => {
+          const parentCode = String(p.parent_category_code || p.category_code || 'CAT-01');
+          const subCode = String(p.category_code || parentCode);
+          const lowCat = `${parentCode} ${subCode} ${p.title_cn || ''} ${p.title_ru || ''}`.toLowerCase();
+          const recommendedMode: TransportMode =
+            lowCat.includes('elec') || lowCat.includes('chip') || lowCat.includes('电子')
+              ? 'air'
+              : lowCat.includes('mach') || lowCat.includes('bearing') || lowCat.includes('机电') || lowCat.includes('轴承')
+              ? 'truck'
+              : 'rail';
+          return {
+            id: String(p.id ?? idx),
+            code: `SKU-${String(p.id ?? idx + 1).padStart(4, '0')}`,
+            hsCode: String(p.hs_code || '5201.00.90'),
+            parentCat: parentCode,
+            subCat: subCode,
+            parentCatZh: p.parent_category_name_cn || p.category_name_cn || parentCode,
+            parentCatRu: p.parent_category_name_ru || p.category_name_ru || parentCode,
+            subCatZh: p.category_name_cn || subCode,
+            subCatRu: p.category_name_ru || subCode,
+            titleZh: p.title_cn || p.title_ru || '跨境商品',
+            titleRu: p.title_ru || p.title_cn || 'Товар каталога',
+            refPriceCny: Number(p.ref_price || 0),
+            unitZh: p.unit || '件',
+            unitRu: p.unit || 'шт.',
+            moq: Number(p.moq || 100),
+            recommendedMode,
+            originZh: p.supplier_name_cn || '中国源头工厂',
+            originRu: p.supplier_name_ru || 'Производитель КНР',
+            factoriesCount: 1,
+            supplierZh: p.supplier_name_cn || '',
+            supplierRu: p.supplier_name_ru || '',
+            specsZh: p.specs_cn || '',
+            specsRu: p.specs_ru || '',
+            leadDays: Number(p.lead_days || 12),
+            qualityGrade: p.quality_grade || '',
+            photoUrl: p.photo_url || '',
+          };
+        })
+      : null;
 
   const mappedDashboard: DashboardSummary | null = rawDashboard
     ? {
@@ -273,6 +317,7 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
     online: true,
     fx: liveFx,
     dashboard: mappedDashboard,
+    catalog: mappedCatalog,
     orders: mappedOrders,
     incidents: mappedIncidents,
     documents: mappedDocs,
@@ -393,6 +438,12 @@ const tradeSlice = createSlice({
         const p: any = action.payload;
         if (p.fx) state.fxRates = p.fx;
         if (p.dashboard) state.dashboard = p.dashboard;
+        if (p.catalog) {
+          state.catalogSkus = p.catalog;
+          if (!p.catalog.some((s: CatalogSku) => s.id === state.selectedSku.id)) {
+            state.selectedSku = p.catalog[0];
+          }
+        }
         if (p.orders) state.orders = p.orders;
         if (p.incidents) state.incidents = p.incidents;
         if (p.documents) state.documents = p.documents;
