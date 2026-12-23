@@ -9,6 +9,7 @@ import {
   setIsLoggedIn as setIsLoggedInAction,
   setLang as setLangAction,
   setRole as setRoleAction,
+  switchOrganizationThunk,
   toggleLang as toggleLangAction,
   updateServerUrl as updateServerUrlAction,
 } from '../store/slices/authSlice';
@@ -45,8 +46,28 @@ export function useApp() {
     role: auth.role,
     setRole: (r: UserRole) => dispatch(setRoleAction(r)),
     userDisplayName: auth.userDisplayName,
+    userEmail: auth.userEmail,
+    companyId: auth.companyId,
+    companyNameRu: auth.companyNameRu,
+    companyNameCn: auth.companyNameCn,
+    permissions: auth.permissions,
+    organizations: auth.organizations,
+    authMethod: auth.authMethod,
+    hasPermission: (perm: string) =>
+      auth.permissions.includes(perm) || auth.role === 'R6_ADMIN',
     activeOrg: auth.activeOrg,
     setActiveOrg: (org: 'ru_buyer' | 'cn_supplier') => dispatch(setActiveOrgAction(org)),
+    switchOrganization: async (
+      companyId: number
+    ): Promise<{ ok: boolean; detail?: string; errorMessage?: string }> => {
+      try {
+        const res = await dispatch(switchOrganizationThunk(companyId)).unwrap();
+        dispatch(refreshLiveDataThunk());
+        return { ok: true, detail: res.detail };
+      } catch (err: any) {
+        return { ok: false, errorMessage: err?.message || 'ORG_SWITCH_FAILED' };
+      }
+    },
     selectedSku: trade.selectedSku,
     setSelectedSku: (sku: CatalogSku) => dispatch(setSelectedSkuAction(sku)),
     serverUrl: auth.serverUrl,
@@ -69,10 +90,19 @@ export function useApp() {
     },
     loginWithApi: async (
       email: string,
-      password: string
-    ): Promise<{ ok: boolean; mode?: 'live'; errorKind?: 'auth' | 'network'; errorMessage?: string }> => {
+      password: string,
+      viaBiometric = false
+    ): Promise<{
+      ok: boolean;
+      mode?: 'live';
+      errorKind?: 'auth' | 'network';
+      errorMessage?: string;
+      locked?: boolean;
+      retryAfter?: number;
+      remainingAttempts?: number | null;
+    }> => {
       try {
-        const res = await dispatch(loginWithApiThunk({ email, password })).unwrap();
+        const res = await dispatch(loginWithApiThunk({ email, password, viaBiometric })).unwrap();
         if (res.mode === 'live') {
           dispatch(refreshLiveDataThunk());
         }
@@ -82,13 +112,23 @@ export function useApp() {
           ok: false,
           errorKind: err?.kind === 'auth' ? 'auth' : 'network',
           errorMessage: err?.message || 'LOGIN_FAILED',
+          locked: Boolean(err?.locked),
+          retryAfter: Number(err?.retryAfter || 0),
+          remainingAttempts: typeof err?.remainingAttempts === 'number' ? err.remainingAttempts : null,
         };
       }
     },
     loginWithOtp: async (
       email: string,
       otpCode: string
-    ): Promise<{ ok: boolean; mode?: 'live'; errorKind?: 'auth' | 'network'; errorMessage?: string }> => {
+    ): Promise<{
+      ok: boolean;
+      mode?: 'live';
+      errorKind?: 'auth' | 'network';
+      errorMessage?: string;
+      locked?: boolean;
+      retryAfter?: number;
+    }> => {
       try {
         const res = await dispatch(loginWithOtpThunk({ email, otpCode })).unwrap();
         if (res.mode === 'live') {
@@ -100,6 +140,8 @@ export function useApp() {
           ok: false,
           errorKind: err?.kind === 'auth' ? 'auth' : 'network',
           errorMessage: err?.message || 'OTP_FAILED',
+          locked: Boolean(err?.locked),
+          retryAfter: Number(err?.retryAfter || 0),
         };
       }
     },

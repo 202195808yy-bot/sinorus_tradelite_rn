@@ -8,6 +8,19 @@ export type UserRole =
   | 'R5_FINANCE'
   | 'R6_ADMIN';
 
+export interface EnterpriseOrg {
+  companyId: number;
+  nameRu: string;
+  nameCn: string;
+  country: string;
+  roleCode: UserRole;
+  roleNameRu: string;
+  roleNameCn: string;
+  isActive: boolean;
+  isPrimary: boolean;
+  permissions: string[];
+}
+
 export type TransportMode = 'truck' | 'rail' | 'sea' | 'air';
 
 export type Incoterms = 'EXW' | 'FOB' | 'CIF' | 'DAP' | 'DDP';

@@ -5,10 +5,22 @@ import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
 import { FX_RATES, INITIAL_TASKS } from '../data/mockData';
+import { getRoleLabel } from '../i18n/translations';
 import { THEME } from '../theme/theme';
 
 export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang, syncQueue, activeOrg, apiOnline, fxRates, orders, isSyncing, refreshLiveData } = useApp();
+  const {
+    lang,
+    role,
+    companyNameCn,
+    companyNameRu,
+    syncQueue,
+    apiOnline,
+    fxRates,
+    orders,
+    isSyncing,
+    refreshLiveData,
+  } = useApp();
   const isZh = lang === 'zh';
   const [taskFilter, setTaskFilter] = useState<'all' | 'overdue' | 'rfq' | 'order' | 'doc'>('all');
 
@@ -25,8 +37,8 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
         {/* Org switcher + status */}
         <View style={styles.orgRow}>
           <Pressable style={styles.orgPill} onPress={() => navigation.navigate('MoreTab')}>
-            <Text style={styles.orgText}>
-              🏢 {activeOrg === 'ru_buyer' ? (isZh ? '弗拉基米尔纺织 (RU) ▾' : 'ВладимирТекстиль (РФ) ▾') : isZh ? '黑龙江纺织 (CN) ▾' : 'Хэйлунцзян Текстиль (КНР) ▾'}
+            <Text style={styles.orgText} numberOfLines={1}>
+              🏢 {isZh ? companyNameCn : companyNameRu} · {getRoleLabel(role, lang)} ▾
             </Text>
           </Pressable>
           <Pressable onPress={refreshLiveData}>

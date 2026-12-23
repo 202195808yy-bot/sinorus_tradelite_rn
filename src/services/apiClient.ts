@@ -1,10 +1,16 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
+import { storage } from './storage';
 
 export const DEFAULT_SERVER_URL = 'https://sinorus-tradelite-web-849136206213.europe-west1.run.app';
 
 let currentServerUrl = DEFAULT_SERVER_URL;
 let accessToken: string | null = null;
 let refreshToken: string | null = null;
+let onSessionExpiredHandler: (() => void) | null = null;
+
+export function setOnSessionExpired(handler: (() => void) | null) {
+  onSessionExpiredHandler = handler;
+}
 
 export function setServerBaseUrl(url: string) {
   let clean = url.trim().replace(/\/+$/, '');
@@ -63,12 +69,15 @@ apiClient.interceptors.response.use(
         const newAccess = res.data?.access;
         if (newAccess) {
           accessToken = newAccess;
+          await storage.saveTokens(newAccess, refreshToken);
           original.headers.Authorization = `Bearer ${newAccess}`;
           return apiClient(original);
         }
       } catch {
         accessToken = null;
         refreshToken = null;
+        await storage.clearTokens();
+        onSessionExpiredHandler?.();
       }
     }
     return Promise.reject(error);

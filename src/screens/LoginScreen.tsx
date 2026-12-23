@@ -64,6 +64,7 @@ export const LoginScreen: React.FC = () => {
   const [pinging, setPinging] = useState(false);
   const [loading, setLoading] = useState(false);
   const [bioLoading, setBioLoading] = useState(false);
+  const [lockoutSec, setLockoutSec] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [bioInfo, setBioInfo] = useState<{
     hasHardware: boolean;
@@ -113,6 +114,12 @@ export const LoginScreen: React.FC = () => {
     return () => clearTimeout(timer);
   }, [otpCooldown]);
 
+  useEffect(() => {
+    if (lockoutSec <= 0) return;
+    const timer = setTimeout(() => setLockoutSec((s) => Math.max(0, s - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [lockoutSec]);
+
   const handleRequestOtp = async () => {
     const cleanEmail = email.trim();
     if (!cleanEmail) {
@@ -159,6 +166,9 @@ export const LoginScreen: React.FC = () => {
 
     if (!res.ok) {
       if (res.errorKind === 'auth') {
+        if (res.locked && res.retryAfter && res.retryAfter > 0) {
+          setLockoutSec(res.retryAfter);
+        }
         setErrorMsg(localizeApiMessage(res.errorMessage || 'INVALID_CREDENTIALS', lang));
       } else {
         setErrorMsg(
@@ -235,7 +245,7 @@ export const LoginScreen: React.FC = () => {
       }
 
       updateServerUrl(urlInput);
-      const res = await loginWithApi(creds.email, creds.password);
+      const res = await loginWithApi(creds.email, creds.password, true);
       if (!res.ok) {
         if (res.errorKind === 'auth') {
           await storage.clearBiometricCreds();
@@ -410,7 +420,22 @@ export const LoginScreen: React.FC = () => {
               </>
             )}
 
-            <Pressable style={styles.primaryBtn} onPress={handleSubmit} disabled={loading}>
+            {lockoutSec > 0 && (
+              <View style={styles.errBox}>
+                <Text style={styles.errText}>
+                  🔒{' '}
+                  {isZh
+                    ? `企业安全锁定：错误尝试次数过多，请 ${Math.ceil(lockoutSec / 60)} 分钟（${lockoutSec} 秒）后再试`
+                    : `Блокировка безопасности: повторите через ${Math.ceil(lockoutSec / 60)} мин. (${lockoutSec} с)`}
+                </Text>
+              </View>
+            )}
+
+            <Pressable
+              style={[styles.primaryBtn, (loading || lockoutSec > 0) && { opacity: 0.55 }]}
+              onPress={handleSubmit}
+              disabled={loading || lockoutSec > 0}
+            >
               {loading ? (
                 <ActivityIndicator color="#FFFFFF" />
               ) : (

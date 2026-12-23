@@ -2,8 +2,9 @@ import React, { useEffect } from 'react';
 import { StatusBar } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Provider } from 'react-redux';
+import { setOnSessionExpired } from './src/services/apiClient';
 import { store, useAppDispatch } from './src/store';
-import { hydrateSessionThunk, pingServerThunk } from './src/store/slices/authSlice';
+import { hydrateSessionThunk, logout, pingServerThunk } from './src/store/slices/authSlice';
 import { hydrateSyncQueueThunk } from './src/store/slices/syncSlice';
 import { refreshLiveDataThunk } from './src/store/slices/tradeSlice';
 import { RootNavigator } from './src/navigation/RootNavigator';
@@ -12,6 +13,9 @@ function Bootstrapper() {
   const dispatch = useAppDispatch();
 
   useEffect(() => {
+    setOnSessionExpired(() => {
+      dispatch(logout());
+    });
     (async () => {
       try {
         const res = await dispatch(hydrateSessionThunk()).unwrap();
@@ -24,6 +28,7 @@ function Bootstrapper() {
         // Ignore hydration errors on cold start
       }
     })();
+    return () => setOnSessionExpired(null);
   }, [dispatch]);
 
   return (

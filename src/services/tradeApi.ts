@@ -2,9 +2,42 @@ import { apiClient, setAuthTokens } from './apiClient';
 import { storage } from './storage';
 import { SyncOperation, TransportMode } from '../types/models';
 
+export interface BackendOrg {
+  company_id: number;
+  name_ru: string;
+  name_cn: string;
+  country: string;
+  role_code: string;
+  role_name_ru?: string;
+  role_name_cn?: string;
+  is_active: boolean;
+  is_primary?: boolean;
+  permissions?: string[];
+}
+
+export interface BackendUserProfile {
+  id: number;
+  username: string;
+  full_name?: string;
+  email?: string;
+  phone?: string;
+  locale?: string;
+  role_code?: string;
+  company?: number | null;
+  company_name_ru?: string;
+  company_name_cn?: string;
+  permissions?: string[];
+  organizations?: BackendOrg[];
+}
+
 export interface LoginResponse {
   access: string;
   refresh?: string;
+  role?: string;
+  username?: string;
+  auth_method?: string;
+  detail?: string;
+  profile?: BackendUserProfile;
   user?: {
     id: number;
     username: string;
@@ -67,8 +100,27 @@ export const tradeApi = {
     return res.data;
   },
 
-  async switchOrganization(companyId: number) {
-    const res = await apiClient.post('/organizations/switch/', { company_id: companyId });
+  async fetchMe(): Promise<BackendUserProfile> {
+    const res = await apiClient.get<BackendUserProfile>('/me/');
+    return res.data;
+  },
+
+  async fetchOrganizations(): Promise<{
+    active_company_id: number | null;
+    active_role: string;
+    permissions: string[];
+    organizations: BackendOrg[];
+  }> {
+    const res = await apiClient.get('/organizations/');
+    return res.data;
+  },
+
+  async switchOrganization(companyId: number): Promise<LoginResponse> {
+    const res = await apiClient.post<LoginResponse>('/organizations/switch/', { company_id: companyId });
+    if (res.data?.access) {
+      setAuthTokens(res.data.access, res.data.refresh || null);
+      await storage.saveTokens(res.data.access, res.data.refresh || null);
+    }
     return res.data;
   },
 

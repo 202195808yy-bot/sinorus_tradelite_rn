@@ -1,4 +1,4 @@
-import { Lang } from '../types/models';
+import { Lang, UserRole } from '../types/models';
 
 export const TRANSLATIONS = {
   zh: {
@@ -69,10 +69,74 @@ export function useT(lang: Lang) {
 const HAS_CJK = /[\u4e00-\u9fff]/;
 const HAS_CYR = /[\u0400-\u04ff]/;
 
+export function mapBackendRole(code?: string): UserRole {
+  const c = (code || '').trim().toLowerCase();
+  if (c === 'supplier' || c === 'r2_supplier') return 'R2_SUPPLIER';
+  if (c === 'logistics' || c === 'r3_logistics') return 'R3_LOGISTICS';
+  if (c === 'customs' || c === 'r4_customs') return 'R4_CUSTOMS';
+  if (c === 'finance' || c === 'r5_finance') return 'R5_FINANCE';
+  if (c === 'admin' || c === 'r6_admin') return 'R6_ADMIN';
+  return 'R1_BUYER';
+}
+
+export function getRoleLabel(role: UserRole, lang: Lang): string {
+  const isZh = lang === 'zh';
+  switch (role) {
+    case 'R1_BUYER':
+      return isZh ? 'R1 采购商' : 'R1 Закупщик';
+    case 'R2_SUPPLIER':
+      return isZh ? 'R2 供应商' : 'R2 Поставщик';
+    case 'R3_LOGISTICS':
+      return isZh ? 'R3 物流商' : 'R3 Логист';
+    case 'R4_CUSTOMS':
+      return isZh ? 'R4 报关员' : 'R4 Таможня';
+    case 'R5_FINANCE':
+      return isZh ? 'R5 财务专员' : 'R5 Финансы';
+    case 'R6_ADMIN':
+      return isZh ? 'R6 企业管理员' : 'R6 Администратор';
+  }
+}
+
+const PERM_LABELS: Record<string, { zh: string; ru: string }> = {
+  'rfq.create': { zh: '发起询价', ru: 'Создание RFQ' },
+  'offer.compare': { zh: '比价定标', ru: 'Сравнение КП' },
+  'offer.create': { zh: '提交报价', ru: 'Подача КП' },
+  'order.sign': { zh: '签署订单', ru: 'Подпись заказа' },
+  'order.execute': { zh: '履约执行', ru: 'Исполнение' },
+  'order.customs': { zh: '报关放行', ru: 'Таможня' },
+  'order.view': { zh: '查看订单', ru: 'Просмотр заказов' },
+  'shipment.track': { zh: '物流跟踪', ru: 'Трекинг' },
+  'shipment.view': { zh: '查看运单', ru: 'Просмотр отгрузок' },
+  'barcode.scan': { zh: '扫码核验', ru: 'Скан-контроль' },
+  'document.upload': { zh: '上传单证', ru: 'Загрузка док.' },
+  'document.verify': { zh: '审核单证', ru: 'Проверка док.' },
+  'document.view': { zh: '查阅单证', ru: 'Просмотр док.' },
+  'payment.view': { zh: '查看结算', ru: 'Просмотр оплат' },
+  'payment.confirm': { zh: '确认收付款', ru: 'Подтв. оплаты' },
+  'chat.send': { zh: '双语沟通', ru: 'Чат RU↔ZH' },
+  'offline.sync': { zh: '离线同步', ru: 'Офлайн-синк' },
+  'admin.manage': { zh: '企业管理', ru: 'Администрирование' },
+};
+
+export function getPermissionLabel(perm: string, lang: Lang): string {
+  const entry = PERM_LABELS[perm];
+  if (entry) return lang === 'zh' ? entry.zh : entry.ru;
+  return perm;
+}
+
 export function localizeApiMessage(raw: string, lang: Lang): string {
   const s = (raw || '').trim();
   const isZh = lang === 'zh';
   const low = s.toLowerCase();
+
+  // Prefer backend's exact bilingual message (preserves remaining attempts / lockout minutes)
+  if (s.includes(' / ')) {
+    const parts = s.split(' / ').map((p) => p.trim()).filter(Boolean);
+    if (parts.length >= 2) {
+      if (isZh) return parts.find((p) => HAS_CJK.test(p)) || parts[parts.length - 1];
+      return parts.find((p) => HAS_CYR.test(p)) || parts[0];
+    }
+  }
 
   if (
     s === 'INVALID_CREDENTIALS' ||
@@ -88,14 +152,7 @@ export function localizeApiMessage(raw: string, lang: Lang): string {
     return isZh ? '一次性验证码错误或已过期，请重新获取' : 'Неверный или просроченный код OTP.';
   }
   if (low.includes('too many') || low.includes('locked') || low.includes('429')) {
-    return isZh ? '尝试次数过多，请稍后再试' : 'Слишком много попыток входа. Попробуйте позже.';
-  }
-  if (s.includes(' / ')) {
-    const parts = s.split(' / ').map((p) => p.trim()).filter(Boolean);
-    if (parts.length >= 2) {
-      if (isZh) return parts.find((p) => HAS_CJK.test(p)) || parts[parts.length - 1];
-      return parts.find((p) => HAS_CYR.test(p)) || parts[0];
-    }
+    return isZh ? '登录尝试次数过多，账号已临时锁定，请稍后再试' : 'Слишком много попыток входа. Аккаунт временно заблокирован.';
   }
   return s || (isZh ? '操作失败，请稍后重试' : 'Ошибка выполнения запроса');
 }

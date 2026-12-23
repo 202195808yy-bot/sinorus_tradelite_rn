@@ -1,16 +1,39 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert } from 'react-native';
+import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
+import { getPermissionLabel, getRoleLabel, localizeApiMessage } from '../i18n/translations';
 import { storage } from '../services/storage';
 import { THEME } from '../theme/theme';
 
 export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang, setLang, logout, activeOrg, setActiveOrg, syncQueue, serverUrl, updateServerUrl, apiOnline, apiLatencyMs, pingServer } = useApp();
+  const {
+    lang,
+    setLang,
+    logout,
+    role,
+    userDisplayName,
+    userEmail,
+    companyNameCn,
+    companyNameRu,
+    permissions,
+    organizations,
+    authMethod,
+    activeOrg,
+    setActiveOrg,
+    switchOrganization,
+    syncQueue,
+    serverUrl,
+    updateServerUrl,
+    apiOnline,
+    apiLatencyMs,
+    pingServer,
+  } = useApp();
   const [urlDraft, setUrlDraft] = useState(serverUrl);
   const [bioBoundEmail, setBioBoundEmail] = useState<string | null>(null);
+  const [switchingId, setSwitchingId] = useState<number | null>(null);
   const isZh = lang === 'zh';
   const pendingCount = syncQueue.filter((s) => s.status !== 'applied').length;
 
@@ -18,40 +41,128 @@ export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     storage.loadBiometricCreds().then((c) => setBioBoundEmail(c?.email ?? null));
   }, []);
 
+  const authBadgeText = (() => {
+    switch (authMethod) {
+      case 'password':
+        return isZh ? 'JWT · 密码鉴权' : 'JWT · Пароль';
+      case 'otp':
+        return isZh ? 'JWT · 验证码鉴权' : 'JWT · Код OTP';
+      case 'biometric':
+        return isZh ? 'JWT · 指纹鉴权' : 'JWT · Биометрия';
+      case 'org_switch':
+        return isZh ? 'JWT · 组织切换令牌' : 'JWT · Смена орг.';
+      default:
+        return isZh ? '离线演示会话' : 'Офлайн-сессия';
+    }
+  })();
+
+  const avatarInitials = (userDisplayName || 'SR').trim().slice(0, isZh ? 1 : 2).toUpperCase();
+
+  const handleOrgSwitch = async (companyId: number) => {
+    setSwitchingId(companyId);
+    const res = await switchOrganization(companyId);
+    setSwitchingId(null);
+    if (res.ok) {
+      Alert.alert(
+        isZh ? '企业组织已切换' : 'Организация переключена',
+        localizeApiMessage(res.detail || '', lang) ||
+          (isZh ? '已重新签发企业 JWT 令牌并同步 RBAC 权限。' : 'Токен JWT и права RBAC обновлены.')
+      );
+    } else {
+      Alert.alert(
+        isZh ? '切换失败' : 'Ошибка переключения',
+        localizeApiMessage(res.errorMessage || '', lang)
+      );
+    }
+  };
+
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      <HeaderBar title={isZh ? '设置与多组织管理' : 'Настройки и организации'} />
+      <HeaderBar title={isZh ? '企业鉴权与组织管理' : 'Профиль, RBAC и организации'} />
       <ScrollView contentContainerStyle={styles.body}>
+        {/* Real Authenticated Enterprise Profile */}
         <View style={styles.profileCard}>
           <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{isZh ? '伊' : 'ИВ'}</Text>
+            <Text style={styles.avatarText}>{avatarInitials}</Text>
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.name}>{isZh ? '伊万 · 伊万诺夫' : 'Иван Иванов'}</Text>
-            <Text style={styles.email}>ivan.buyer@tradelite.ru</Text>
-            <Text style={styles.perms}>{isZh ? '权限：R1 采购商 · 询价/比价/跟踪/付款' : 'Роль: R1 Закупщик · RFQ / Трекинг / Оплаты'}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <Text style={styles.name}>{userDisplayName}</Text>
+              <StatusPill label={getRoleLabel(role, lang)} variant="primary" />
+            </View>
+            <Text style={styles.email}>{userEmail}</Text>
+            <Text style={styles.companyLine}>
+              🏢 {isZh ? companyNameCn : companyNameRu}
+            </Text>
+            <Text style={styles.perms}>🔒 {authBadgeText}</Text>
           </View>
         </View>
 
+        {/* Enterprise RBAC Permissions Matrix */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>{isZh ? '关联企业组织切换（同步权限）' : 'Переключение организации'}</Text>
-          <Pressable
-            style={[styles.orgRow, activeOrg === 'ru_buyer' && styles.orgActive]}
-            onPress={() => setActiveOrg('ru_buyer')}
-          >
-            <Text style={styles.orgName}>🇷🇺 {isZh ? '弗拉基米尔纺织 · R1 采购商' : 'ООО «ВладимирТекстиль» · R1'}</Text>
-            {activeOrg === 'ru_buyer' && <StatusPill label={isZh ? '当前' : 'Актив.'} variant="primary" />}
-          </Pressable>
-          <Pressable
-            style={[styles.orgRow, activeOrg === 'cn_supplier' && styles.orgActive]}
-            onPress={() => {
-              setActiveOrg('cn_supplier');
-              navigation.navigate('SupplierQuote');
-            }}
-          >
-            <Text style={styles.orgName}>🇨🇳 {isZh ? '黑龙江纺织 · R2 供应商' : 'Хэйлунцзян Текстиль · R2'}</Text>
-            <Text style={styles.switchLink}>{isZh ? '切换 →' : 'Выбрать →'}</Text>
-          </Pressable>
+          <Text style={styles.cardTitle}>
+            {isZh ? `企业 RBAC 权限清单（${permissions.length} 项）` : `Права доступа RBAC (${permissions.length})`}
+          </Text>
+          <View style={styles.permWrap}>
+            {permissions.map((perm) => (
+              <View key={perm} style={styles.permChip}>
+                <Text style={styles.permChipText}>✓ {getPermissionLabel(perm, lang)}</Text>
+              </View>
+            ))}
+          </View>
+        </View>
+
+        {/* Enterprise Organization Switcher (Live Django /organizations/switch/ or Demo Fallback) */}
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>
+            {isZh ? '关联企业组织切换（重签 JWT + 权限同步）' : 'Переключение организации (JWT + RBAC)'}
+          </Text>
+          {organizations.length > 0 ? (
+            organizations.map((org) => (
+              <Pressable
+                key={org.companyId}
+                style={[styles.orgRow, org.isActive && styles.orgActive]}
+                disabled={org.isActive || switchingId !== null}
+                onPress={() => handleOrgSwitch(org.companyId)}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.orgName}>
+                    {org.country === 'CN' ? '🇨🇳' : '🇷🇺'} {isZh ? org.nameCn : org.nameRu}
+                  </Text>
+                  <Text style={styles.orgRoleSub}>
+                    {getRoleLabel(org.roleCode, lang)}
+                  </Text>
+                </View>
+                {switchingId === org.companyId ? (
+                  <ActivityIndicator size="small" color={THEME.colors.primary} />
+                ) : org.isActive ? (
+                  <StatusPill label={isZh ? '当前' : 'Актив.'} variant="primary" />
+                ) : (
+                  <Text style={styles.switchLink}>{isZh ? '切换 →' : 'Выбрать →'}</Text>
+                )}
+              </Pressable>
+            ))
+          ) : (
+            <>
+              <Pressable
+                style={[styles.orgRow, activeOrg === 'ru_buyer' && styles.orgActive]}
+                onPress={() => setActiveOrg('ru_buyer')}
+              >
+                <Text style={styles.orgName}>🇷🇺 {isZh ? '弗拉基米尔纺织 · R1 采购商' : 'ООО «ВладимирТекстиль» · R1'}</Text>
+                {activeOrg === 'ru_buyer' && <StatusPill label={isZh ? '当前' : 'Актив.'} variant="primary" />}
+              </Pressable>
+              <Pressable
+                style={[styles.orgRow, activeOrg === 'cn_supplier' && styles.orgActive]}
+                onPress={() => {
+                  setActiveOrg('cn_supplier');
+                  navigation.navigate('SupplierQuote');
+                }}
+              >
+                <Text style={styles.orgName}>🇨🇳 {isZh ? '黑龙江纺织 · R2 供应商' : 'Хэйлунцзян Текстиль · R2'}</Text>
+                <Text style={styles.switchLink}>{isZh ? '切换 →' : 'Выбрать →'}</Text>
+              </Pressable>
+            </>
+          )}
         </View>
 
         <View style={styles.card}>
@@ -115,7 +226,7 @@ export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
         <View style={styles.card}>
           <Text style={styles.cardTitle}>{isZh ? '生物识别安全令牌 (CH-02)' : 'Биометрический токен (CH-02)'}</Text>
           <View style={styles.orgRow}>
-            <Text style={styles.orgName}>
+            <Text style={[styles.orgName, { flex: 1 }]}>
               {bioBoundEmail
                 ? isZh ? `👆 已绑定指纹：${bioBoundEmail}` : `👆 Привязан: ${bioBoundEmail}`
                 : isZh ? '未绑定本机指纹（使用密码登录后自动绑定）' : 'Не привязан (привяжется после входа по паролю)'}
@@ -163,13 +274,25 @@ const styles = StyleSheet.create({
   avatar: { width: 46, height: 46, borderRadius: 23, backgroundColor: THEME.colors.primary, alignItems: 'center', justifyContent: 'center' },
   avatarText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
   name: { fontSize: 15, fontWeight: '800', color: THEME.colors.text },
-  email: { fontSize: 12, color: THEME.colors.textSecondary },
+  email: { fontSize: 12, color: THEME.colors.textSecondary, marginTop: 2 },
+  companyLine: { fontSize: 12, fontWeight: '700', color: THEME.colors.text, marginTop: 3 },
   perms: { fontSize: 11, fontWeight: '600', color: THEME.colors.primary, marginTop: 2 },
   card: { backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 14, padding: 14, gap: 8 },
   cardTitle: { fontSize: 13, fontWeight: '800', color: THEME.colors.text },
-  orgRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 10, borderRadius: 10, backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border },
+  permWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  permChip: {
+    backgroundColor: THEME.colors.highlightBg,
+    borderWidth: 1,
+    borderColor: THEME.colors.highlightBorder,
+    borderRadius: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  permChipText: { fontSize: 11, fontWeight: '700', color: THEME.colors.primary },
+  orgRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 10, borderRadius: 10, backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border, gap: 8 },
   orgActive: { backgroundColor: THEME.colors.highlightBg, borderColor: THEME.colors.primary },
   orgName: { fontSize: 12.5, fontWeight: '700', color: THEME.colors.text },
+  orgRoleSub: { fontSize: 11, color: THEME.colors.textSecondary, marginTop: 2 },
   switchLink: { fontSize: 12, fontWeight: '700', color: THEME.colors.primary },
   langRow: { flexDirection: 'row', gap: 10 },
   langBtn: { flex: 1, minHeight: 40, borderRadius: 10, backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border, alignItems: 'center', justifyContent: 'center' },
