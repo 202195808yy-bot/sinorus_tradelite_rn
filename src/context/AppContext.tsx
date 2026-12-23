@@ -76,6 +76,7 @@ export function useApp() {
     apiLatencyMs: auth.apiLatencyMs,
     isSyncing: sync.isSyncing || trade.isLoading,
     fxRates: trade.fxRates,
+    dashboard: trade.dashboard,
     catalogSkus: trade.catalogSkus,
     offers: trade.offers,
     orders: trade.orders,

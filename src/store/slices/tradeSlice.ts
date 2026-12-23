@@ -23,6 +23,27 @@ import {
   TransportMode,
 } from '../../types/models';
 
+export interface DashboardEvent {
+  eventType: string;
+  orderId?: number | null;
+  orderNumber: string;
+  titleZh: string;
+  titleRu: string;
+  actorName: string;
+  timestamp: string;
+}
+
+export interface DashboardSummary {
+  attentionRequired: number;
+  activeOrders: number;
+  openRequests: number;
+  pendingStages: number;
+  pendingPayments: number | null;
+  expiringDocs: number;
+  overdueTasks: number;
+  recentEvents: DashboardEvent[];
+}
+
 export interface TradeState {
   selectedSku: CatalogSku;
   catalogSkus: CatalogSku[];
@@ -34,6 +55,7 @@ export interface TradeState {
   payments: PaymentItem[];
   threads: ChatThread[];
   fxRates: LiveFxRates;
+  dashboard: DashboardSummary | null;
   isLoading: boolean;
 }
 
@@ -55,6 +77,7 @@ const initialState: TradeState = {
     isLive: false,
     updatedAt: FX_RATES.updatedAt,
   },
+  dashboard: null,
   isLoading: false,
 };
 
@@ -62,14 +85,41 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
   const health = await tradeApi.checkHealth();
   if (!health.online) return { online: false };
 
-  const [liveFx, rawOrders, rawIncidents, rawDocs, rawPayments, rawShipments] = await Promise.all([
+  const [liveFx, rawDashboard, rawOrders, rawIncidents, rawDocs, rawPayments, rawShipments] = await Promise.all([
     tradeApi.fetchFxRates().catch(() => null),
+    tradeApi.fetchDashboard().catch(() => null),
     tradeApi.fetchOrders().catch(() => null),
     tradeApi.fetchIncidents().catch(() => null),
     tradeApi.fetchDocuments().catch(() => null),
     tradeApi.fetchPayments().catch(() => null),
     tradeApi.fetchShipments().catch(() => null),
   ]);
+
+  const mappedDashboard: DashboardSummary | null = rawDashboard
+    ? {
+        attentionRequired: Number(rawDashboard.attention_required ?? 0),
+        activeOrders: Number(rawDashboard.active_orders ?? 0),
+        openRequests: Number(rawDashboard.open_requests ?? 0),
+        pendingStages: Number(rawDashboard.pending_stages ?? 0),
+        pendingPayments:
+          rawDashboard.pending_payments !== null && rawDashboard.pending_payments !== undefined
+            ? Number(rawDashboard.pending_payments)
+            : null,
+        expiringDocs: Number(rawDashboard.expiring_docs ?? 0),
+        overdueTasks: Number(rawDashboard.overdue_tasks ?? 0),
+        recentEvents: Array.isArray(rawDashboard.recent_events)
+          ? rawDashboard.recent_events.map((e: any) => ({
+              eventType: String(e.event_type || 'order'),
+              orderId: e.order_id ?? null,
+              orderNumber: String(e.order_number || ''),
+              titleZh: String(e.title_zh || e.title_ru || ''),
+              titleRu: String(e.title_ru || e.title_zh || ''),
+              actorName: String(e.actor_name || ''),
+              timestamp: String(e.timestamp || ''),
+            }))
+          : [],
+      }
+    : null;
 
   const mappedOrders: OrderItem[] | null =
     Array.isArray(rawOrders) && rawOrders.length > 0
@@ -194,6 +244,7 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
   return {
     online: true,
     fx: liveFx,
+    dashboard: mappedDashboard,
     orders: mappedOrders,
     incidents: mappedIncidents,
     documents: mappedDocs,
@@ -281,6 +332,7 @@ const tradeSlice = createSlice({
         state.isLoading = false;
         const p: any = action.payload;
         if (p.fx) state.fxRates = p.fx;
+        if (p.dashboard) state.dashboard = p.dashboard;
         if (p.orders) state.orders = p.orders;
         if (p.incidents) state.incidents = p.incidents;
         if (p.documents) state.documents = p.documents;
