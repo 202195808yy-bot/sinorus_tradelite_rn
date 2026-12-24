@@ -8,6 +8,7 @@ import {
   StyleSheet,
   RefreshControl,
   Image,
+  Modal,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -28,7 +29,18 @@ function makeUuidV4(): string {
 }
 
 export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ navigation, route }) => {
-  const { lang, role, orders, incidents, apiOnline, isSyncing, refreshLiveData, reportIncident, addSyncOp } = useApp();
+  const {
+    lang,
+    role,
+    orders,
+    incidents,
+    apiOnline,
+    isSyncing,
+    refreshLiveData,
+    reportIncident,
+    updateIncidentStatus,
+    addSyncOp,
+  } = useApp();
   const isZh = lang === 'zh';
   const [activeTab, setActiveTab] = useState<'list' | 'report'>('list');
   const [filter, setFilter] = useState<'all' | 'open' | 'in_progress' | 'resolved'>('all');
@@ -39,6 +51,50 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
   const [desc, setDesc] = useState('');
   const [evidencePhoto, setEvidencePhoto] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [resolvingItem, setResolvingItem] = useState<IncidentItem | null>(null);
+  const [resolutionNote, setResolutionNote] = useState('');
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+
+  const canHandleIncident = role !== 'R5_FINANCE';
+  const resolvePresets = isZh
+    ? ['单证已补齐并核验通过，口岸已放行', '物流商已更新口岸节点与最新 ETA', '双方已确认补发/折让处理方案']
+    : ['Документы проверены, груз выпущен таможней', 'Обновлён статус КПП и новый ETA', 'Согласована доотгрузка / корректировка'];
+
+  const handleStartProgress = async (it: IncidentItem) => {
+    setUpdatingId(it.id);
+    try {
+      await updateIncidentStatus(it.id, 'in_progress');
+      feedback.toast(
+        'info',
+        isZh ? '已接单进入协商处理' : 'Инцидент принят в работу',
+        isZh ? `${it.orderNo} 状态已更新为「协商中」` : `${it.orderNo}: статус «В работе»`
+      );
+    } catch (e: any) {
+      feedback.toast('error', isZh ? '状态更新失败' : 'Ошибка обновления', String(e || ''));
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const handleConfirmResolve = async () => {
+    if (!resolvingItem) return;
+    const note = resolutionNote.trim() || resolvePresets[0];
+    setUpdatingId(resolvingItem.id);
+    try {
+      await updateIncidentStatus(resolvingItem.id, 'resolved', note);
+      feedback.toast(
+        'success',
+        isZh ? '异常已闭环解决' : 'Инцидент закрыт',
+        `${resolvingItem.orderNo} · ${note}`
+      );
+      setResolvingItem(null);
+      setResolutionNote('');
+    } catch (e: any) {
+      feedback.toast('error', isZh ? '结案失败' : 'Ошибка закрытия', String(e || ''));
+    } finally {
+      setUpdatingId(null);
+    }
+  };
 
   const items = incidents.filter((i) => filter === 'all' || i.status === filter);
   const openCount = incidents.filter((i) => i.status === 'open').length;
@@ -198,6 +254,55 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
                       ? `上报：${it.reporterZh} · ${it.time} · 📷 ${it.photosCount} 张留证`
                       : `Автор: ${it.reporterRu} · ${it.time} · 📷 ${it.photosCount} фото`}
                   </Text>
+
+                  {/* Lifecycle Action Bar: open -> in_progress -> resolved + contextual remediation shortcut */}
+                  {canHandleIncident && it.status !== 'resolved' && (
+                    <View style={styles.actionBar}>
+                      {it.status === 'open' && (
+                        <Pressable
+                          style={styles.progressBtn}
+                          disabled={updatingId === it.id}
+                          onPress={() => handleStartProgress(it)}
+                        >
+                          <Text style={styles.progressBtnText}>
+                            ▶ {isZh ? '接单协商' : 'Взять в работу'}
+                          </Text>
+                        </Pressable>
+                      )}
+                      {(it.type === 'documents' || it.type === 'customs_hold') && RBAC.canAccessDocuments(role) && (
+                        <Pressable
+                          style={styles.remedyBtn}
+                          onPress={() => navigation.navigate('Documents')}
+                        >
+                          <Text style={styles.remedyBtnText}>
+                            ▤ {isZh ? '去补单证' : 'К док.'}
+                          </Text>
+                        </Pressable>
+                      )}
+                      {it.type === 'delay' && RBAC.canTrackLogistics(role) && (
+                        <Pressable
+                          style={styles.remedyBtn}
+                          onPress={() => navigation.navigate('Tracking')}
+                        >
+                          <Text style={styles.remedyBtnText}>
+                            🧭 {isZh ? '看轨迹' : 'Трекинг'}
+                          </Text>
+                        </Pressable>
+                      )}
+                      <Pressable
+                        style={styles.resolveBtn}
+                        disabled={updatingId === it.id}
+                        onPress={() => {
+                          setResolvingItem(it);
+                          setResolutionNote('');
+                        }}
+                      >
+                        <Text style={styles.resolveBtnText}>
+                          ✓ {isZh ? '标记已解决' : 'Решено'}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  )}
                 </View>
               ))
             )}
@@ -281,6 +386,57 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
           </View>
         )}
       </ScrollView>
+
+      {/* Branded MD3 Resolution Conclusion Modal */}
+      <Modal
+        visible={Boolean(resolvingItem)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setResolvingItem(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>
+              ✓ {isZh ? '填写处理结论并结案' : 'Закрыть инцидент с решением'}
+            </Text>
+            <Text style={styles.modalSub}>
+              {resolvingItem ? `${resolvingItem.orderNo} · ${isZh ? resolvingItem.titleZh : resolvingItem.titleRu}` : ''}
+            </Text>
+
+            <View style={{ gap: 6 }}>
+              {resolvePresets.map((preset) => (
+                <Pressable
+                  key={preset}
+                  style={[styles.presetBtn, resolutionNote === preset && styles.presetBtnActive]}
+                  onPress={() => setResolutionNote(preset)}
+                >
+                  <Text style={[styles.presetTxt, resolutionNote === preset && { color: THEME.colors.primary, fontWeight: '700' }]}>
+                    {preset}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <TextInput
+              style={styles.textArea}
+              multiline
+              value={resolutionNote}
+              onChangeText={setResolutionNote}
+              placeholder={isZh ? '或输入自定义结案说明（将写入审计日志）…' : 'Или введите свой комментарий для аудита…'}
+              placeholderTextColor={THEME.colors.textSecondary}
+            />
+
+            <View style={styles.modalActions}>
+              <Pressable style={styles.modalCancel} onPress={() => setResolvingItem(null)}>
+                <Text style={styles.modalCancelTxt}>{isZh ? '取消' : 'Отмена'}</Text>
+              </Pressable>
+              <Pressable style={styles.modalConfirm} onPress={handleConfirmResolve}>
+                <Text style={styles.modalConfirmTxt}>{isZh ? '确认已解决' : 'Подтвердить'}</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 };
@@ -368,4 +524,91 @@ const styles = StyleSheet.create({
   photoOk: { flex: 1, fontSize: 12, fontWeight: '700', color: THEME.colors.success },
   submitBtn: { minHeight: 46, borderRadius: 12, backgroundColor: THEME.colors.error, alignItems: 'center', justifyContent: 'center' },
   submitText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
+
+  actionBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 4,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: THEME.colors.divider,
+  },
+  progressBtn: {
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 9,
+    backgroundColor: THEME.colors.warningBg,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
+  progressBtnText: { fontSize: 12, fontWeight: '700', color: THEME.colors.warning },
+  remedyBtn: {
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 9,
+    backgroundColor: THEME.colors.highlightBg,
+    borderWidth: 1,
+    borderColor: THEME.colors.highlightBorder,
+  },
+  remedyBtnText: { fontSize: 12, fontWeight: '700', color: THEME.colors.primary },
+  resolveBtn: {
+    marginLeft: 'auto',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 9,
+    backgroundColor: THEME.colors.successBg,
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+  },
+  resolveBtnText: { fontSize: 12, fontWeight: '800', color: THEME.colors.success },
+
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    backgroundColor: THEME.colors.surface,
+    borderRadius: 18,
+    padding: 18,
+    gap: 12,
+  },
+  modalTitle: { fontSize: 16, fontWeight: '800', color: THEME.colors.text },
+  modalSub: { fontSize: 12.5, fontWeight: '600', color: THEME.colors.textSecondary },
+  presetBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 10,
+    backgroundColor: THEME.colors.background,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  presetBtnActive: {
+    backgroundColor: THEME.colors.highlightBg,
+    borderColor: THEME.colors.primary,
+  },
+  presetTxt: { fontSize: 12, color: THEME.colors.text },
+  modalActions: { flexDirection: 'row', gap: 10, marginTop: 4 },
+  modalCancel: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 11,
+    backgroundColor: THEME.colors.background,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalCancelTxt: { fontSize: 13.5, fontWeight: '700', color: THEME.colors.textSecondary },
+  modalConfirm: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 11,
+    backgroundColor: THEME.colors.success,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalConfirmTxt: { fontSize: 13.5, fontWeight: '800', color: '#FFFFFF' },
 });

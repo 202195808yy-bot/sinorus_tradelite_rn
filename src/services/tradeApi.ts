@@ -228,6 +228,14 @@ export const tradeApi = {
     return res.data;
   },
 
+  async updateIncidentStatus(incidentId: number, status: 'in_progress' | 'resolved', resolutionNote?: string) {
+    const res = await apiClient.post(`/incidents/${incidentId}/status/`, {
+      status,
+      ...(resolutionNote ? { resolution_note: resolutionNote } : {}),
+    });
+    return res.data;
+  },
+
   async fetchDocuments() {
     const res = await apiClient.get('/documents/');
     return Array.isArray(res.data) ? res.data : res.data?.results || [];

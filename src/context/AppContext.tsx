@@ -30,6 +30,7 @@ import {
   setSelectedSku as setSelectedSkuAction,
   submitPaymentProofThunk,
   toggleTodoDone as toggleTodoDoneAction,
+  updateIncidentStatusThunk,
 } from '../store/slices/tradeSlice';
 import { CatalogSku, CustomTodoItem, IncidentItem, Lang, SyncOperation, TransportMode, UserRole } from '../types/models';
 
@@ -176,6 +177,11 @@ export function useApp() {
       orderId?: number,
       photoUrl?: string
     ) => dispatch(reportIncidentThunk({ orderId, orderNo, incidentType, description, photoUrl })).unwrap(),
+    updateIncidentStatus: async (
+      incidentId: string,
+      status: 'in_progress' | 'resolved',
+      resolutionNote?: string
+    ) => dispatch(updateIncidentStatusThunk({ incidentId, status, resolutionNote })).unwrap(),
     submitPaymentProof: async (paymentId: string, bankRef: string) =>
       dispatch(submitPaymentProofThunk({ paymentId, bankRef })).unwrap(),
     confirmPayment: async (paymentId: string) => dispatch(confirmPaymentThunk(paymentId)).unwrap(),

@@ -498,6 +498,29 @@ export const reportIncidentThunk = createAsyncThunk(
   }
 );
 
+export const updateIncidentStatusThunk = createAsyncThunk(
+  'trade/updateIncidentStatus',
+  async (
+    payload: { incidentId: string; status: 'in_progress' | 'resolved'; resolutionNote?: string },
+    { rejectWithValue }
+  ) => {
+    try {
+      const numId = Number(payload.incidentId);
+      if (!Number.isNaN(numId)) {
+        await tradeApi.updateIncidentStatus(numId, payload.status, payload.resolutionNote);
+      }
+      return { mode: 'live' as const, payload };
+    } catch (err: any) {
+      // Allow graceful local update if backend endpoint isn't deployed to Cloud Run yet (404) or offline
+      if (err?.response && err.response.status !== 404) {
+        const msg = err.response.data?.detail || `HTTP_${err.response.status}`;
+        return rejectWithValue(String(msg));
+      }
+      return { mode: 'offline' as const, payload };
+    }
+  }
+);
+
 export const submitPaymentProofThunk = createAsyncThunk(
   'trade/submitPaymentProof',
   async ({ paymentId, bankRef }: { paymentId: string; bankRef: string }, { rejectWithValue }) => {
@@ -628,6 +651,22 @@ const tradeSlice = createSlice({
           time: new Date().toISOString().slice(5, 16).replace('T', ' '),
           photosCount: photoUrl ? 1 : 0,
         });
+      })
+      .addCase(updateIncidentStatusThunk.fulfilled, (state, action) => {
+        const { incidentId, status, resolutionNote } = action.payload.payload;
+        const target = state.incidents.find((i) => i.id === incidentId);
+        if (target) {
+          target.status = status;
+          if (status === 'resolved' && resolutionNote) {
+            const noteLine = `[结论] ${resolutionNote}`;
+            if (!target.descZh.includes(resolutionNote)) {
+              target.descZh = `${target.descZh}\n${noteLine}`.trim();
+            }
+            if (!target.descRu.includes(resolutionNote)) {
+              target.descRu = `${target.descRu}\n${noteLine}`.trim();
+            }
+          }
+        }
       })
       .addCase(submitPaymentProofThunk.fulfilled, (state, action) => {
         const target = state.payments.find((p) => p.id === action.payload.paymentId);
