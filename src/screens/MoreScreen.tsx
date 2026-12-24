@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, ActivityIndicator, Switch } from 'react-native';
+import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, ActivityIndicator, Switch, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { feedback } from '../components/FeedbackHost';
 import { StatusPill } from '../components/StatusPill';
@@ -37,6 +37,7 @@ export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const [showNotifPanel, setShowNotifPanel] = useState(false);
   const [showServerPanel, setShowServerPanel] = useState(false);
   const [showAdminMatrix, setShowAdminMatrix] = useState(false);
+  const [showAuditMonitor, setShowAuditMonitor] = useState(false);
 
   const [notifOrder, setNotifOrder] = useState(true);
   const [notifDoc, setNotifDoc] = useState(true);
@@ -45,7 +46,23 @@ export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
 
   const isZh = lang === 'zh';
   const pendingCount = syncQueue.filter((s) => s.status !== 'applied').length;
+  const appliedSyncCount = syncQueue.filter((s) => s.status === 'applied').length;
+  const conflictSyncCount = syncQueue.filter((s) => s.status === 'conflict').length;
   const activeNotifCount = [notifOrder, notifDoc, notifPay].filter(Boolean).length;
+
+  const openWebPortal = async (path: string, titleZh: string, titleRu: string) => {
+    const cleanBase = serverUrl.replace(/\/+$/, '');
+    const url = `${cleanBase}${path}`;
+    try {
+      await Linking.openURL(url);
+    } catch {
+      feedback.toast(
+        'error',
+        isZh ? `无法打开 ${titleZh}` : `Не удалось открыть ${titleRu}`,
+        url
+      );
+    }
+  };
 
   useEffect(() => {
     storage.loadBiometricCreds().then((c) => setBioBoundEmail(c?.email ?? null));
@@ -325,22 +342,34 @@ export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
               </View>
             )}
 
-            {/* Admin-Only RBAC Audit Matrix (UC-14) */}
+            {/* Admin-Only RBAC & 152-ФЗ Compliance (UC-15, P-23) + AuditLog / SyncLog Monitor (UC-16 / UC-17, P-24) */}
             {RBAC.canManageUsers(role) && (
               <>
                 <Pressable style={[styles.groupRow, styles.rowBorder]} onPress={() => setShowAdminMatrix((v) => !v)}>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.rowTitle, { color: THEME.colors.primary }]}>
-                      🛡  {isZh ? '平台权限审计矩阵 (R6 专属)' : 'Матрица прав RBAC (R6)'}
+                      🛡  {isZh ? 'RBAC 角色与 152-ФЗ 合规 (R6)' : 'RBAC и соответствие 152-ФЗ (R6)'}
                     </Text>
                     <Text style={styles.rowSub}>
-                      {isZh ? '全平台 14 项核心用例与 6 角色边界' : '14 сценариев и 6 ролей'}
+                      {isZh ? '6 角色权限边界 · 152-ФЗ 个人数据合规 (P-23)' : '6 ролей RBAC · 152-ФЗ (P-23)'}
                     </Text>
                   </View>
                   <Text style={styles.chevron}>{showAdminMatrix ? '▴' : '▾'}</Text>
                 </Pressable>
                 {showAdminMatrix && (
                   <View style={styles.subDrawer}>
+                    <View style={styles.complianceBar}>
+                      <Text style={styles.complianceTxt}>
+                        {isZh
+                          ? '✓ 152-ФЗ 个人数据本地化合规已启用 · 全链路审计留痕'
+                          : '✓ Соответствие 152-ФЗ активно · аудит доступа включён'}
+                      </Text>
+                      <Pressable
+                        onPress={() => openWebPortal('/admin-panel/users/', 'Web 用户与权限台', 'Веб-портал P-23')}
+                      >
+                        <Text style={styles.linkTxt}>{isZh ? 'Web 门户 (P-23) →' : 'Портал P-23 →'}</Text>
+                      </Pressable>
+                    </View>
                     {UC_MATRIX_SUMMARY.map((row) => (
                       <View key={row.uc} style={styles.ucRow}>
                         <Text style={styles.ucCode}>{row.uc}</Text>
@@ -348,6 +377,52 @@ export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                         <Text style={styles.ucRoles} numberOfLines={1}>{isZh ? row.rolesZh : row.rolesRu}</Text>
                       </View>
                     ))}
+                  </View>
+                )}
+
+                <Pressable style={[styles.groupRow, styles.rowBorder]} onPress={() => setShowAuditMonitor((v) => !v)}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.rowTitle, { color: THEME.colors.primary }]}>
+                      📋  {isZh ? '安全审计与离线同步监控 (P-24)' : 'Аудит AuditLog и SyncLog (P-24)'}
+                    </Text>
+                    <Text style={styles.rowSub}>
+                      {isZh
+                        ? `SyncLog: ${appliedSyncCount} 已同步 · ${pendingCount} 待发 · ${conflictSyncCount} 冲突`
+                        : `SyncLog: ${appliedSyncCount} ок · ${pendingCount} ждёт · ${conflictSyncCount} конфл.`}
+                    </Text>
+                  </View>
+                  <Text style={styles.chevron}>{showAuditMonitor ? '▴' : '▾'}</Text>
+                </Pressable>
+                {showAuditMonitor && (
+                  <View style={styles.subDrawer}>
+                    <Text style={styles.auditMeta}>
+                      {isZh
+                        ? `• 当前会话鉴权 (AuditLog)：${authBadgeText} · ${apiOnline ? '在线审计中' : '离线缓冲中'}`
+                        : `• Сессия (AuditLog): ${authBadgeText} · ${apiOnline ? 'онлайн' : 'офлайн'}`}
+                    </Text>
+                    <Text style={styles.auditMeta}>
+                      {isZh
+                        ? `• 离线同步监控 (SyncLog)：共 ${syncQueue.length} 条幂等 UUID 记录（冲突 ${conflictSyncCount}）`
+                        : `• Мониторинг SyncLog: ${syncQueue.length} записей UUID (конфликтов: ${conflictSyncCount})`}
+                    </Text>
+                    <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
+                      <Pressable
+                        style={styles.portalBtn}
+                        onPress={() => openWebPortal('/admin-panel/dictionaries/', 'Web 审计台', 'Веб-аудит P-24')}
+                      >
+                        <Text style={styles.portalBtnTxt}>
+                          {isZh ? '🌐 打开 Web 审计台 (P-24)' : '🌐 Веб-аудит (P-24)'}
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        style={styles.portalBtnSecondary}
+                        onPress={() => navigation.navigate('OfflineSync')}
+                      >
+                        <Text style={styles.portalBtnSecondaryTxt}>
+                          {isZh ? '同步队列 →' : 'Очередь →'}
+                        </Text>
+                      </Pressable>
+                    </View>
                   </View>
                 )}
               </>
@@ -486,6 +561,42 @@ const styles = StyleSheet.create({
   ucCode: { fontSize: 11, fontWeight: '800', color: THEME.colors.primary, width: 46 },
   ucName: { fontSize: 11.5, fontWeight: '700', color: THEME.colors.text, flex: 1 },
   ucRoles: { fontSize: 11, fontWeight: '600', color: THEME.colors.textSecondary, maxWidth: 110, textAlign: 'right' },
+
+  complianceBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    backgroundColor: THEME.colors.successBg,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginBottom: 4,
+  },
+  complianceTxt: { fontSize: 11.5, fontWeight: '700', color: THEME.colors.success, flex: 1 },
+  auditMeta: { fontSize: 12, color: THEME.colors.textSecondary, lineHeight: 18 },
+  portalBtn: {
+    flex: 1,
+    minHeight: 38,
+    borderRadius: 10,
+    backgroundColor: THEME.colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+  },
+  portalBtnTxt: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  portalBtnSecondary: {
+    minHeight: 38,
+    borderRadius: 10,
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  portalBtnSecondaryTxt: { color: THEME.colors.primary, fontSize: 12, fontWeight: '700' },
 
   logoutBtn: {
     minHeight: 48,
