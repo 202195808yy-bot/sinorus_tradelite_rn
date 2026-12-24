@@ -76,6 +76,7 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
 
   const canHandleIncident = role !== 'R5_FINANCE';
   const canReportIncident = RBAC.canReportIncident(role);
+  const canResolveIncident = RBAC.canResolveIncident(role);
   const resolvePresets = isZh
     ? ['单证已补齐并核验通过，口岸已放行', '物流商已更新口岸节点与最新 ETA', '双方已确认补发/折让处理方案']
     : ['Документы проверены, груз выпущен таможней', 'Обновлён статус КПП и новый ETA', 'Согласована доотгрузка / корректировка'];
@@ -376,18 +377,26 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
                           </Text>
                         </Pressable>
                       )}
-                      <Pressable
-                        style={styles.resolveBtn}
-                        disabled={updatingId === it.id}
-                        onPress={() => {
-                          setResolvingItem(it);
-                          setResolutionNote('');
-                        }}
-                      >
-                        <Text style={styles.resolveBtnText}>
-                          ✓ {isZh ? '标记已解决' : 'Решено'}
-                        </Text>
-                      </Pressable>
+                      {canResolveIncident ? (
+                        <Pressable
+                          style={styles.resolveBtn}
+                          disabled={updatingId === it.id}
+                          onPress={() => {
+                            setResolvingItem(it);
+                            setResolutionNote('');
+                          }}
+                        >
+                          <Text style={styles.resolveBtnText}>
+                            ✓ {isZh ? '标记已解决' : 'Решено'}
+                          </Text>
+                        </Pressable>
+                      ) : (
+                        <View style={styles.waitBuyerPill}>
+                          <Text style={styles.waitBuyerText}>
+                            ⏳ {isZh ? '待买方 (R1) 确认结案' : 'Ждёт закрытия R1'}
+                          </Text>
+                        </View>
+                      )}
                     </View>
                   )}
                 </View>
@@ -699,6 +708,16 @@ const styles = StyleSheet.create({
     borderColor: '#A7F3D0',
   },
   resolveBtnText: { fontSize: 12, fontWeight: '800', color: THEME.colors.success },
+  waitBuyerPill: {
+    marginLeft: 'auto',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 9,
+    backgroundColor: THEME.colors.background,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  waitBuyerText: { fontSize: 11.5, fontWeight: '600', color: THEME.colors.textSecondary },
 
   modalBackdrop: {
     flex: 1,

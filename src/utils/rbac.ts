@@ -57,6 +57,11 @@ export const RBAC = {
     return role === 'R2_SUPPLIER' || role === 'R3_LOGISTICS' || role === 'R4_CUSTOMS' || role === 'R6_ADMIN';
   },
 
+  /** Maker-checker governance: Only R1 Buyer (order owner/acceptor) or R6 Admin (arbitrator) can mark an incident resolved */
+  canResolveIncident(role: UserRole): boolean {
+    return role === 'R1_BUYER' || role === 'R6_ADMIN';
+  },
+
   /** UC-08: Documents center access (Buyer R1, Supplier R2, Logistics R3, Customs R4 + Admin R6; NO R5) */
   canAccessDocuments(role: UserRole): boolean {
     return role !== 'R5_FINANCE';
