@@ -305,9 +305,41 @@ export const tradeApi = {
     return Array.isArray(res.data) ? res.data : res.data?.results || [];
   },
 
-  async sendMessage(threadId: number, bodyOriginal: string) {
-    const res = await apiClient.post('/messages/', { thread: threadId, body_original: bodyOriginal });
+  async sendMessage(threadId: number, bodyOriginal: string, srcLang?: string, dstLang?: string) {
+    const res = await apiClient.post('/messages/', {
+      thread: threadId,
+      body_original: bodyOriginal,
+      ...(srcLang ? { src_lang: srcLang } : {}),
+      ...(dstLang ? { dst_lang: dstLang } : {}),
+    });
     return res.data;
+  },
+
+  async sendChaseReminder(params: {
+    orderNo: string;
+    docNames: string[];
+    lang: 'zh' | 'ru';
+  }): Promise<{ delivered: boolean; threadId?: number; translated?: string }> {
+    const threads = await this.fetchThreads();
+    const match =
+      threads.find((t: any) => String(t.order_number || '').toUpperCase() === params.orderNo.toUpperCase()) ||
+      threads[0];
+    if (!match?.id) {
+      return { delivered: false };
+    }
+    const listText = params.docNames.join(params.lang === 'zh' ? '、' : ', ');
+    const body =
+      params.lang === 'zh'
+        ? `【单证催办】订单 ${params.orderNo} 尚缺清关必传单证：${listText}，请责任方尽快拍照上传以免影响口岸放行。`
+        : `[Напоминание] По заказу ${params.orderNo} отсутствуют обязательные документы: ${listText}. Просим загрузить для таможенного оформления.`;
+    const srcLang = params.lang === 'zh' ? 'zh-CN' : 'ru-RU';
+    const dstLang = params.lang === 'zh' ? 'ru-RU' : 'zh-CN';
+    const msg = await this.sendMessage(Number(match.id), body, srcLang, dstLang);
+    return {
+      delivered: true,
+      threadId: Number(match.id),
+      translated: msg?.body_translated || '',
+    };
   },
 
   async syncOfflineBatch(ops: SyncOperation[]) {

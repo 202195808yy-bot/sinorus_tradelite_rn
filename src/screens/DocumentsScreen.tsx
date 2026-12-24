@@ -117,6 +117,8 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
   const [completeness, setCompleteness] = useState<CompletenessData | null>(null);
   const [localStatusOverride, setLocalStatusOverride] = useState<Record<string, 'verified' | 'rejected'>>({});
   const [busyDocId, setBusyDocId] = useState<string | null>(null);
+  const [chasedMap, setChasedMap] = useState<Record<string, string>>({});
+  const [chasingKey, setChasingKey] = useState<string | null>(null);
 
   // In-app Preview Modal state
   const [previewDoc, setPreviewDoc] = useState<(Omit<DocumentItem, 'status'> & { status: string }) | null>(null);
@@ -240,20 +242,98 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
     return { label: isZh ? `待${who}上传` : `Ждём ${who}`, variant: 'warning' };
   };
 
-  const handleChaseMissing = (orderNo: string, docTitle: string, code: string) => {
+  const handleChaseMissing = async (orderNo: string, docTitle: string, code: string) => {
+    const key = `${orderNo}:${code}`;
     const who = shortOwnerForCode(code, isZh);
-    Alert.alert(
-      isZh ? `已催办${who}` : `Напоминание отправлено`,
-      isZh
-        ? `已向订单 ${orderNo} 的${who}推送「${docTitle}」补传提醒。`
-        : `Уведомление по документу «${docTitle}» (${orderNo}) отправлено.`,
-      RBAC.canUseChat(role)
-        ? [
-            { text: isZh ? '知道了' : 'ОК', style: 'cancel' },
-            { text: isZh ? '去消息沟通' : 'Написать в чат', onPress: () => navigation.navigate('ChatDetail') },
-          ]
-        : [{ text: isZh ? '知道了' : 'ОК' }]
-    );
+    setChasingKey(key);
+    const nowTime = new Date().toTimeString().slice(0, 5);
+    try {
+      if (apiOnline) {
+        const res = await tradeApi.sendChaseReminder({ orderNo, docNames: [docTitle], lang });
+        setChasedMap((prev) => ({ ...prev, [key]: nowTime }));
+        Alert.alert(
+          isZh ? `已向${who}发送真实催办` : 'Напоминание отправлено',
+          res.delivered
+            ? isZh
+              ? `已写入订单 ${orderNo} 协同消息并自动双语翻译推送通知。\n${res.translated ? `俄文译文：${res.translated}` : ''}`
+              : `Отправлено в чат заказа ${orderNo} с автопереводом и push-уведомлением.`
+            : isZh
+            ? `已登记对订单 ${orderNo}「${docTitle}」的催办提醒。`
+            : `Напоминание по документу «${docTitle}» зафиксировано.`,
+          RBAC.canUseChat(role)
+            ? [
+                { text: isZh ? '知道了' : 'ОК', style: 'cancel' },
+                { text: isZh ? '查看消息 →' : 'Открыть чат →', onPress: () => navigation.navigate('ChatDetail') },
+              ]
+            : [{ text: isZh ? '知道了' : 'ОК' }]
+        );
+      } else {
+        addSyncOp({
+          id: `chase-${Date.now()}`,
+          op: 'NOTIFY · chase_doc',
+          orderNo,
+          time: nowTime,
+          status: 'pending',
+          titleZh: `离线催办${who}补传：${docTitle}`,
+          titleRu: `Офлайн-напоминание: ${docTitle}`,
+        });
+        setChasedMap((prev) => ({ ...prev, [key]: nowTime }));
+        Alert.alert(
+          isZh ? '已加入离线催办队列' : 'Добавлено в офлайн-очередь',
+          isZh ? '恢复网络后将自动向责任方推送双语催办消息。' : 'Будет отправлено при восстановлении сети.'
+        );
+      }
+    } catch {
+      Alert.alert(isZh ? '催办发送失败' : 'Ошибка отправки', isZh ? '请检查网络连接后重试。' : 'Проверьте сеть и повторите.');
+    } finally {
+      setChasingKey(null);
+    }
+  };
+
+  const handleChaseAllMissing = async () => {
+    const targetOrderNo = completeness?.order_number || activeOrder?.number || 'TR-2026-0418';
+    const missingItems = checklistItems.filter((it) => it.status === 'missing');
+    if (missingItems.length === 0) return;
+    const names = missingItems.map((it) => (isZh ? it.name_cn : it.name_ru));
+    const batchKey = `${targetOrderNo}:ALL`;
+    setChasingKey(batchKey);
+    const nowTime = new Date().toTimeString().slice(0, 5);
+    try {
+      if (apiOnline) {
+        await tradeApi.sendChaseReminder({ orderNo: targetOrderNo, docNames: names, lang });
+      } else {
+        addSyncOp({
+          id: `chase-all-${Date.now()}`,
+          op: 'NOTIFY · chase_batch',
+          orderNo: targetOrderNo,
+          time: nowTime,
+          status: 'pending',
+          titleZh: `批量催办缺件（${names.length} 份）`,
+          titleRu: `Напоминание по ${names.length} документам`,
+        });
+      }
+      const updates: Record<string, string> = { [batchKey]: nowTime };
+      missingItems.forEach((it) => {
+        updates[`${targetOrderNo}:${it.code}`] = nowTime;
+      });
+      setChasedMap((prev) => ({ ...prev, ...updates }));
+      Alert.alert(
+        isZh ? '批量催办已发出' : 'Массовое напоминание отправлено',
+        isZh
+          ? `已就订单 ${targetOrderNo} 缺失的 ${names.length} 份单证（${names.join('、')}）向责任方发送双语消息与通知。`
+          : `Отправлено напоминание по ${names.length} документам заказа ${targetOrderNo}.`,
+        RBAC.canUseChat(role)
+          ? [
+              { text: isZh ? '知道了' : 'ОК', style: 'cancel' },
+              { text: isZh ? '查看消息 →' : 'Открыть чат →', onPress: () => navigation.navigate('ChatDetail') },
+            ]
+          : [{ text: isZh ? '知道了' : 'ОК' }]
+      );
+    } catch {
+      Alert.alert(isZh ? '催办发送失败' : 'Ошибка отправки', isZh ? '请稍后重试。' : 'Повторите позже.');
+    } finally {
+      setChasingKey(null);
+    }
   };
 
   const handlePickFromCamera = async () => {
@@ -670,16 +750,36 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                                   📷 {isZh ? '立即补传' : 'Загрузить'}
                                 </Text>
                               </Pressable>
-                            ) : d.status === 'missing' ? (
-                              <Pressable
-                                style={[styles.smallBtn, { backgroundColor: THEME.colors.warningBg }]}
-                                onPress={() => handleChaseMissing(d.orderNo, isZh ? d.titleZh : d.titleRu, d.code)}
-                              >
-                                <Text style={[styles.smallBtnText, { color: THEME.colors.warning }]}>
-                                  🔔 {isZh ? `催办${shortOwnerForCode(d.code, true)}` : 'Напомнить'}
-                                </Text>
-                              </Pressable>
-                            ) : (
+                            ) : d.status === 'missing' ? (() => {
+                              const cKey = `${d.orderNo}:${d.code}`;
+                              const chasedAt = chasedMap[cKey];
+                              const isChasing = chasingKey === cKey;
+                              return (
+                                <Pressable
+                                  style={[
+                                    styles.smallBtn,
+                                    { backgroundColor: chasedAt ? THEME.colors.successBg : THEME.colors.warningBg },
+                                  ]}
+                                  disabled={isChasing}
+                                  onPress={() => handleChaseMissing(d.orderNo, isZh ? d.titleZh : d.titleRu, d.code)}
+                                >
+                                  {isChasing ? (
+                                    <ActivityIndicator size="small" color={THEME.colors.warning} />
+                                  ) : (
+                                    <Text
+                                      style={[
+                                        styles.smallBtnText,
+                                        { color: chasedAt ? THEME.colors.success : THEME.colors.warning },
+                                      ]}
+                                    >
+                                      {chasedAt
+                                        ? isZh ? `✓ 已催办 ${chasedAt}` : `✓ Отпр. ${chasedAt}`
+                                        : isZh ? `🔔 催办${shortOwnerForCode(d.code, true)}` : '🔔 Напомнить'}
+                                    </Text>
+                                  )}
+                                </Pressable>
+                              );
+                            })() : (
                               <Pressable style={styles.smallBtn} onPress={() => handlePreview(d)}>
                                 <Text style={styles.smallBtnText}>{isZh ? '预览' : 'Открыть'}</Text>
                               </Pressable>
@@ -743,23 +843,29 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
               <View style={[styles.readinessBanner, { backgroundColor: readinessState.bg }]}>
                 <Text style={[styles.readinessText, { color: readinessState.color }]}>{readinessState.text}</Text>
               </View>
-              {compMissing > 0 && (
-                <Pressable
-                  style={styles.chaseBtn}
-                  onPress={() =>
-                    Alert.alert(
-                      isZh ? '已发送催办通知' : 'Напоминание отправлено',
-                      isZh
-                        ? `已向订单 ${activeOrder?.number || ''} 的缺失单证责任方推送补传提醒。`
-                        : `Уведомление о недостающих документах отправлено ответственным сторонам.`
-                    )
-                  }
-                >
-                  <Text style={styles.chaseBtnText}>
-                    🔔 {isZh ? '一键催办缺失单证责任方' : 'Напомнить ответственным о недостающих док.'}
-                  </Text>
-                </Pressable>
-              )}
+              {compMissing > 0 && (() => {
+                const targetOrd = completeness?.order_number || activeOrder?.number || 'TR-2026-0418';
+                const batchKey = `${targetOrd}:ALL`;
+                const batchChased = chasedMap[batchKey];
+                const isBatchChasing = chasingKey === batchKey;
+                return (
+                  <Pressable
+                    style={[styles.chaseBtn, batchChased && { backgroundColor: THEME.colors.successBg, borderColor: '#BBF7D0' }]}
+                    disabled={isBatchChasing}
+                    onPress={handleChaseAllMissing}
+                  >
+                    {isBatchChasing ? (
+                      <ActivityIndicator size="small" color={THEME.colors.warning} />
+                    ) : (
+                      <Text style={[styles.chaseBtnText, batchChased && { color: THEME.colors.success }]}>
+                        {batchChased
+                          ? isZh ? `✓ 已批量催办责任方 (${batchChased}) · 点击可再次提醒` : `✓ Напоминание отправлено (${batchChased})`
+                          : isZh ? '🔔 一键催办全部缺失单证责任方' : '🔔 Напомнить ответственным о всех недостающих док.'}
+                      </Text>
+                    )}
+                  </Pressable>
+                );
+              })()}
             </View>
 
             {/* Checklist Items */}
@@ -834,22 +940,37 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                                 📷 {isZh ? '立即补传' : 'Загрузить'}
                               </Text>
                             </Pressable>
-                          ) : effStatus === 'missing' ? (
-                            <Pressable
-                              style={[styles.smallBtn, { backgroundColor: THEME.colors.warningBg }]}
-                              onPress={() =>
-                                handleChaseMissing(
-                                  completeness?.order_number || activeOrder?.number || '',
-                                  isZh ? item.name_cn : item.name_ru,
-                                  item.code
-                                )
-                              }
-                            >
-                              <Text style={[styles.smallBtnText, { color: THEME.colors.warning }]}>
-                                🔔 {isZh ? `催办${shortOwnerForCode(item.code, true)}` : 'Напомнить'}
-                              </Text>
-                            </Pressable>
-                          ) : null}
+                          ) : effStatus === 'missing' ? (() => {
+                            const ordNo = completeness?.order_number || activeOrder?.number || '';
+                            const cKey = `${ordNo}:${item.code}`;
+                            const chasedAt = chasedMap[cKey];
+                            const isChasing = chasingKey === cKey;
+                            return (
+                              <Pressable
+                                style={[
+                                  styles.smallBtn,
+                                  { backgroundColor: chasedAt ? THEME.colors.successBg : THEME.colors.warningBg },
+                                ]}
+                                disabled={isChasing}
+                                onPress={() => handleChaseMissing(ordNo, isZh ? item.name_cn : item.name_ru, item.code)}
+                              >
+                                {isChasing ? (
+                                  <ActivityIndicator size="small" color={THEME.colors.warning} />
+                                ) : (
+                                  <Text
+                                    style={[
+                                      styles.smallBtnText,
+                                      { color: chasedAt ? THEME.colors.success : THEME.colors.warning },
+                                    ]}
+                                  >
+                                    {chasedAt
+                                      ? isZh ? `✓ 已催办 ${chasedAt}` : `✓ Отпр. ${chasedAt}`
+                                      : isZh ? `🔔 催办${shortOwnerForCode(item.code, true)}` : '🔔 Напомнить'}
+                                  </Text>
+                                )}
+                              </Pressable>
+                            );
+                          })() : null}
                           {effStatus !== 'missing' && matchedDoc && (
                             <Pressable style={styles.smallBtn} onPress={() => handlePreview(matchedDoc)}>
                               <Text style={styles.smallBtnText}>{isZh ? '预览' : 'Открыть'}</Text>
