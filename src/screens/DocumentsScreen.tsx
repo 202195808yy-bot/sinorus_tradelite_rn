@@ -194,10 +194,13 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
     return base;
   }, [documents, selectedOrderIdx, activeOrder, localStatusOverride, completeness]);
 
+  const missingDocsCount = useMemo(() => effectiveDocs.filter((d) => d.status === 'missing').length, [effectiveDocs]);
+
   const filteredDocs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return effectiveDocs.filter((d) => {
-      const stOk = filter === 'all' || d.status === filter;
+      // Under "全部" in Tab 1, show actual uploaded documents cleanly; missing docs appear in the compact top banner or when tapping "缺失"
+      const stOk = filter === 'all' ? d.status !== 'missing' : d.status === filter;
       const qOk =
         !q ||
         d.orderNo.toLowerCase().includes(q) ||
@@ -603,8 +606,8 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
       {/* 3-Tab Bar */}
       <View style={styles.tabBar}>
         {[
-          { k: 'list', zh: `单证列表 (${effectiveDocs.length})`, ru: `Список (${effectiveDocs.length})`, show: true },
-          { k: 'matrix', zh: '清关清单', ru: 'Пакет таможни', show: true },
+          { k: 'list', zh: `单证列表 (${effectiveDocs.length - missingDocsCount})`, ru: `Список (${effectiveDocs.length - missingDocsCount})`, show: true },
+          { k: 'matrix', zh: missingDocsCount > 0 ? `清关清单 (${missingDocsCount}缺)` : '清关清单', ru: 'Пакет таможни', show: true },
           { k: 'upload', zh: '📷 拍照上传', ru: '📷 Загрузка', show: canUpload },
         ]
           .filter((tb) => tb.show)
@@ -695,17 +698,29 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
             {/* Status Filter Chips */}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
               {[
-                { k: 'all', zh: `全部 (${effectiveDocs.length})`, ru: `Все (${effectiveDocs.length})` },
+                { k: 'all', zh: `已传 (${effectiveDocs.length - missingDocsCount})`, ru: `Загруж. (${effectiveDocs.length - missingDocsCount})` },
                 { k: 'pending', zh: `待核验 (${effectiveDocs.filter((d) => d.status === 'pending').length})`, ru: `Проверка (${effectiveDocs.filter((d) => d.status === 'pending').length})` },
                 { k: 'verified', zh: `已核验 (${effectiveDocs.filter((d) => d.status === 'verified').length})`, ru: `Проверено (${effectiveDocs.filter((d) => d.status === 'verified').length})` },
                 { k: 'expiring', zh: `临期 (${effectiveDocs.filter((d) => d.status === 'expiring').length})`, ru: `Истекает (${effectiveDocs.filter((d) => d.status === 'expiring').length})` },
-                { k: 'missing', zh: `缺失 (${effectiveDocs.filter((d) => d.status === 'missing').length})`, ru: `Нет (${effectiveDocs.filter((d) => d.status === 'missing').length})` },
+                { k: 'missing', zh: `缺件 (${missingDocsCount})`, ru: `Нет (${missingDocsCount})` },
               ].map((c) => (
                 <Pressable key={c.k} style={[styles.chip, filter === c.k && styles.chipActive]} onPress={() => setFilter(c.k as any)}>
                   <Text style={[styles.chipText, filter === c.k && styles.chipTextActive]}>{isZh ? c.zh : c.ru}</Text>
                 </Pressable>
               ))}
             </ScrollView>
+
+            {/* Compact 1-line Missing Banner under "已传" so missing cards don't flood the entire first screen */}
+            {filter === 'all' && missingDocsCount > 0 && (
+              <Pressable style={styles.missingCompactBar} onPress={() => setTab('matrix')}>
+                <Text style={styles.missingCompactText} numberOfLines={1}>
+                  ⚠ {isZh
+                    ? `${completeness?.order_number || activeOrder?.number || ''} 尚缺 ${missingDocsCount} 份必传单证`
+                    : `${completeness?.order_number || activeOrder?.number || ''}: не хватает ${missingDocsCount} док.`}
+                </Text>
+                <Text style={styles.missingCompactLink}>{isZh ? '去清关清单 →' : 'К пакету →'}</Text>
+              </Pressable>
+            )}
 
             {filteredDocs.length === 0 ? (
               <View style={styles.emptyCard}>
@@ -1303,6 +1318,20 @@ const styles = StyleSheet.create({
   emptyCard: { backgroundColor: THEME.colors.surface, borderRadius: 13, padding: 20, alignItems: 'center', borderWidth: 1, borderColor: THEME.colors.border },
   emptyText: { fontSize: 13, color: THEME.colors.textSecondary },
   card: { backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 13, padding: 14, gap: 7 },
+  missingCompactBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: THEME.colors.warningBg,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    gap: 8,
+  },
+  missingCompactText: { flex: 1, fontSize: 12, fontWeight: '700', color: THEME.colors.warning },
+  missingCompactLink: { fontSize: 12, fontWeight: '800', color: THEME.colors.primary },
   missingMineCard: { borderColor: '#FECACA', borderLeftWidth: 4, borderLeftColor: THEME.colors.error },
   missingOtherCard: { borderColor: '#FDE68A', borderLeftWidth: 4, borderLeftColor: THEME.colors.warning },
   docTitle: { fontSize: 13.5, fontWeight: '800', color: THEME.colors.text, flex: 1 },
