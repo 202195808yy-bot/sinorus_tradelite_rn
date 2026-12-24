@@ -230,8 +230,39 @@ export const tradeApi = {
     return Array.isArray(res.data) ? res.data : res.data?.results || [];
   },
 
-  async createIncident(payload: { order: number; incident_type: string; description: string; photo_url?: string }) {
-    const res = await apiClient.post('/incidents/', payload);
+  async createIncident(payload: {
+    order: number;
+    incident_type: string;
+    description: string;
+    photo_url?: string;
+    localPhotoUri?: string;
+  }) {
+    if (payload.localPhotoUri) {
+      try {
+        const form = new FormData();
+        form.append('order', String(payload.order));
+        form.append('incident_type', payload.incident_type);
+        form.append('description', payload.description);
+        form.append('photo_file', {
+          uri: payload.localPhotoUri,
+          name: `incident_${Date.now()}.jpg`,
+          type: 'image/jpeg',
+        } as any);
+        const res = await apiClient.post('/incidents/', form, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+          timeout: 20000,
+        });
+        return res.data;
+      } catch {
+        // Fallback to JSON if backend has not yet deployed multipart photo_file support
+      }
+    }
+    const res = await apiClient.post('/incidents/', {
+      order: payload.order,
+      incident_type: payload.incident_type,
+      description: payload.description,
+      ...(payload.photo_url ? { photo_url: payload.photo_url } : {}),
+    });
     return res.data;
   },
 

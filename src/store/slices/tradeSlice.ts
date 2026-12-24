@@ -513,8 +513,16 @@ export const reportIncidentThunk = createAsyncThunk(
         incident_type: payload.incidentType,
         description: payload.description,
         ...(payload.photoUrl ? { photo_url: payload.photoUrl } : {}),
+        ...(payload.localPhotoUri ? { localPhotoUri: payload.localPhotoUri } : {}),
       });
-      return { mode: 'live' as const, payload, createdId: created?.id ? String(created.id) : undefined };
+      return {
+        mode: 'live' as const,
+        payload: {
+          ...payload,
+          photoUrl: created?.photo_url || payload.photoUrl,
+        },
+        createdId: created?.id ? String(created.id) : undefined,
+      };
     } catch (err: any) {
       if (err?.response) {
         const d = err.response.data;
