@@ -656,6 +656,9 @@ const tradeSlice = createSlice({
         const { orderNo, incidentType, description, photoUrl, localPhotoUri } = action.payload.payload;
         const realId = action.payload.createdId || `inc-${Date.now()}`;
         const displayPhoto = localPhotoUri || photoUrl;
+        if (localPhotoUri) {
+          storage.saveIncidentPhoto(realId, localPhotoUri).catch(() => {});
+        }
         const titleMapZh: Record<IncidentItem['type'], string> = {
           customs_hold: '口岸查验滞留',
           delay: '跨境运输延误',

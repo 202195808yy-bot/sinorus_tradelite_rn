@@ -16,6 +16,7 @@ import { feedback } from '../components/FeedbackHost';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
+import { storage } from '../services/storage';
 import { THEME } from '../theme/theme';
 import { IncidentItem } from '../types/models';
 import { RBAC } from '../utils/rbac';
@@ -66,6 +67,12 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
   const [resolutionNote, setResolutionNote] = useState('');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [previewPhoto, setPreviewPhoto] = useState<{ uri: string; title: string } | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const [localPhotoMap, setLocalPhotoMap] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    storage.loadIncidentPhotos().then(setLocalPhotoMap);
+  }, [incidents.length]);
 
   const canHandleIncident = role !== 'R5_FINANCE';
   const resolvePresets = isZh
@@ -310,18 +317,22 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
                       : `Автор: ${it.reporterRu} · ${it.time} · 📷 ${it.photosCount} фото`}
                   </Text>
 
-                  {/* Clickable Evidence Photo Thumbnail Preview */}
-                  {Boolean(it.photoUrl) && (
+                  {/* Clickable Evidence Photo Thumbnail Preview (prefers persisted local file URI, falls back to server URL) */}
+                  {Boolean(localPhotoMap[it.id] || it.photoUrl) && (
                     <Pressable
                       style={styles.evidenceRow}
-                      onPress={() =>
+                      onPress={() => {
+                        setPreviewFailed(false);
                         setPreviewPhoto({
-                          uri: it.photoUrl!,
+                          uri: localPhotoMap[it.id] || it.photoUrl!,
                           title: `${it.orderNo} · ${isZh ? it.titleZh : it.titleRu}`,
-                        })
-                      }
+                        });
+                      }}
                     >
-                      <Image source={{ uri: it.photoUrl }} style={styles.evidenceThumb} />
+                      <Image
+                        source={{ uri: localPhotoMap[it.id] || it.photoUrl }}
+                        style={styles.evidenceThumb}
+                      />
                       <View style={{ flex: 1 }}>
                         <Text style={styles.evidenceTitle}>
                           📷 {isZh ? '现场留证照片（点击查看大图）' : 'Фотофиксация (нажмите для просмотра)'}
@@ -526,8 +537,23 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
               <Text style={styles.photoModalCloseTxt}>{isZh ? '关闭 ✕' : 'Закрыть ✕'}</Text>
             </Pressable>
           </View>
-          {previewPhoto && (
-            <Image source={{ uri: previewPhoto.uri }} style={styles.photoModalImg} resizeMode="contain" />
+          {previewPhoto && !previewFailed ? (
+            <Image
+              source={{ uri: previewPhoto.uri }}
+              style={styles.photoModalImg}
+              resizeMode="contain"
+              onError={() => setPreviewFailed(true)}
+            />
+          ) : (
+            <View style={styles.photoErrBox}>
+              <Text style={styles.photoErrIcon}>🖼</Text>
+              <Text style={styles.photoErrTitle}>
+                {isZh ? '该历史演示照片未上传至云端媒体库' : 'Демо-фото отсутствует на сервере'}
+              </Text>
+              <Text style={styles.photoErrSub}>
+                {isZh ? '请通过「📷 登记上报」新拍/选图上报，即可随时高清预览' : 'Загрузите новое фото через вкладку «Сообщить»'}
+              </Text>
+            </View>
           )}
         </View>
       </Modal>
@@ -751,4 +777,15 @@ const styles = StyleSheet.create({
   },
   photoModalCloseTxt: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '700' },
   photoModalImg: { width: '100%', height: '72%', borderRadius: 12 },
+  photoErrBox: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    gap: 8,
+  },
+  photoErrIcon: { fontSize: 36 },
+  photoErrTitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '700', textAlign: 'center' },
+  photoErrSub: { color: '#CBD5E1', fontSize: 12.5, textAlign: 'center', lineHeight: 18 },
 });

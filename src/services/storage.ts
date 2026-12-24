@@ -12,6 +12,7 @@ const KEYS = {
   DONE_TODOS: 'sinorus_done_todos',
   CUSTOM_TODOS: 'sinorus_custom_todos',
   READ_THREADS: 'sinorus_read_threads',
+  INCIDENT_PHOTOS: 'sinorus_incident_photos',
 };
 
 // In-memory fallback so storage never crashes in Expo Go / Web / Simulator
@@ -136,6 +137,25 @@ export const storage = {
 
   async loadReadThreads(): Promise<Record<string, string>> {
     const raw = await safeGet(KEYS.READ_THREADS);
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  },
+
+  async saveIncidentPhoto(incidentId: string, uri: string) {
+    const map = await this.loadIncidentPhotos();
+    map[incidentId] = uri;
+    // Keep latest 15 photo URIs within SecureStore size limit
+    const entries = Object.entries(map).slice(-15);
+    await safeSet(KEYS.INCIDENT_PHOTOS, JSON.stringify(Object.fromEntries(entries)));
+  },
+
+  async loadIncidentPhotos(): Promise<Record<string, string>> {
+    const raw = await safeGet(KEYS.INCIDENT_PHOTOS);
     if (!raw) return {};
     try {
       const parsed = JSON.parse(raw);
