@@ -5,11 +5,11 @@ import {
   TextInput,
   Pressable,
   ScrollView,
+  FlatList,
   StyleSheet,
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
-  RefreshControl,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AccessDeniedCard } from '../components/AccessDeniedCard';
@@ -101,21 +101,15 @@ export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ n
 
   const [showTrans, setShowTrans] = useState(true);
   const [draft, setDraft] = useState('');
-  const [msgs, setMsgs] = useState<Msg[]>(INITIAL_MSGS);
+  const [msgs, setMsgs] = useState<Msg[]>(apiOnline ? [] : INITIAL_MSGS);
   const [threadId, setThreadId] = useState<number | null>(
     routeThreadId && !Number.isNaN(Number(routeThreadId)) ? Number(routeThreadId) : null
   );
   const [refreshing, setRefreshing] = useState(false);
   const [sending, setSending] = useState(false);
-  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const lastMsgCountRef = useRef<number>(0);
+  const listRef = useRef<FlatList<Msg>>(null);
 
-  const scrollToLatest = useCallback((animated = false) => {
-    requestAnimationFrame(() => {
-      scrollRef.current?.scrollToEnd({ animated });
-      setTimeout(() => scrollRef.current?.scrollToEnd({ animated }), 120);
-    });
-  }, []);
+  const invertedMsgs = useMemo(() => [...msgs].reverse(), [msgs]);
 
   const loadLiveMessages = useCallback(async (silent = false) => {
     if (!apiOnline) return;
@@ -153,13 +147,6 @@ export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ n
       if (!silent) setRefreshing(false);
     }
   }, [apiOnline, routeThreadId, orderNo, userDisplayName, role, isZh]);
-
-  useEffect(() => {
-    if (msgs.length > lastMsgCountRef.current) {
-      scrollToLatest(lastMsgCountRef.current > 0);
-    }
-    lastMsgCountRef.current = msgs.length;
-  }, [msgs.length, scrollToLatest]);
 
   useEffect(() => {
     loadLiveMessages(false);
@@ -210,7 +197,7 @@ export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ n
             time: isZh ? '刚刚' : 'Сейчас',
           },
         ]);
-        setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
+        listRef.current?.scrollToOffset({ offset: 0, animated: true });
       } catch {
         feedback.toast('error', isZh ? '消息发送失败' : 'Ошибка отправки', isZh ? '请检查网络连接' : 'Проверьте сеть');
       } finally {
@@ -231,7 +218,7 @@ export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ n
         time: isZh ? '刚刚' : 'Сейчас',
       },
     ]);
-    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
   };
 
   const phrases = getQuickPhrases(role, isZh);
@@ -272,18 +259,26 @@ export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ n
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 12}
       >
-        <ScrollView
-          ref={scrollRef}
+        <FlatList
+          ref={listRef}
+          inverted
+          data={invertedMsgs}
+          keyExtractor={(item) => item.id}
           contentContainerStyle={styles.body}
-          onLayout={() => scrollToLatest(false)}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadLiveMessages(false)} />}
-        >
-          {msgs.map((m) => {
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          ListEmptyComponent={
+            refreshing ? (
+              <View style={{ paddingVertical: 32, alignItems: 'center' }}>
+                <ActivityIndicator color={THEME.colors.primary} />
+              </View>
+            ) : undefined
+          }
+          renderItem={({ item: m }) => {
             const body = isZh ? m.zh : m.ru;
             const isChase = body.includes('【单证催办】') || body.includes('[Напоминание]');
             return (
               <View
-                key={m.id}
                 style={[
                   styles.bubble,
                   m.mine ? styles.bubbleMine : styles.bubbleOther,
@@ -302,14 +297,14 @@ export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ n
                   </View>
                 )}
                 {m.attachment && RBAC.canAccessDocuments(role) && (
-                  <Pressable style={styles.attachBox} onPress={() => navigation.navigate('Documents')}>
+                  <Pressable style={styles.attachBox} onPress={() => navigation.navigate('Documents', { orderNo })}>
                     <Text style={styles.attachText}>{m.attachment} →</Text>
                   </Pressable>
                 )}
               </View>
             );
-          })}
-        </ScrollView>
+          }}
+        />
 
         {/* Role-Specific Quick Bilingual Phrases (fixed non-shrinking container) */}
         <View style={styles.phraseWrap}>
