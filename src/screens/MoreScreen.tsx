@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, ActivityIndicator, Switch } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { feedback } from '../components/FeedbackHost';
-import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
 import { getPermissionLabel, getRoleLabel, localizeApiMessage } from '../i18n/translations';
@@ -23,8 +22,6 @@ export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     permissions,
     organizations,
     authMethod,
-    activeOrg,
-    setActiveOrg,
     switchOrganization,
     syncQueue,
     serverUrl,
@@ -36,13 +33,19 @@ export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const [urlDraft, setUrlDraft] = useState(serverUrl);
   const [bioBoundEmail, setBioBoundEmail] = useState<string | null>(null);
   const [switchingId, setSwitchingId] = useState<number | null>(null);
+  const [showPerms, setShowPerms] = useState(false);
+  const [showNotifPanel, setShowNotifPanel] = useState(false);
+  const [showServerPanel, setShowServerPanel] = useState(false);
+  const [showAdminMatrix, setShowAdminMatrix] = useState(false);
+
   const [notifOrder, setNotifOrder] = useState(true);
   const [notifDoc, setNotifDoc] = useState(true);
   const [notifPay, setNotifPay] = useState(true);
   const [notifQuiet, setNotifQuiet] = useState(false);
-  const [showAdminMatrix, setShowAdminMatrix] = useState(false);
+
   const isZh = lang === 'zh';
   const pendingCount = syncQueue.filter((s) => s.status !== 'applied').length;
+  const activeNotifCount = [notifOrder, notifDoc, notifPay].filter(Boolean).length;
 
   useEffect(() => {
     storage.loadBiometricCreds().then((c) => setBioBoundEmail(c?.email ?? null));
@@ -51,13 +54,13 @@ export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const authBadgeText = (() => {
     switch (authMethod) {
       case 'password':
-        return isZh ? 'JWT · 密码鉴权' : 'JWT · Пароль';
+        return isZh ? 'JWT · 密码登录' : 'JWT · Пароль';
       case 'otp':
-        return isZh ? 'JWT · 验证码鉴权' : 'JWT · Код OTP';
+        return isZh ? 'JWT · 验证码登录' : 'JWT · Код OTP';
       case 'biometric':
-        return isZh ? 'JWT · 指纹鉴权' : 'JWT · Биометрия';
+        return isZh ? 'JWT · 指纹登录' : 'JWT · Биометрия';
       case 'org_switch':
-        return isZh ? 'JWT · 组织切换令牌' : 'JWT · Смена орг.';
+        return isZh ? 'JWT · 已切换组织' : 'JWT · Смена орг.';
       default:
         return isZh ? '离线演示会话' : 'Офлайн-сессия';
     }
@@ -74,7 +77,7 @@ export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
         'success',
         isZh ? '企业组织已切换' : 'Организация переключена',
         localizeApiMessage(res.detail || '', lang) ||
-          (isZh ? '已重新签发企业 JWT 令牌并同步 RBAC 权限' : 'Токен JWT и права RBAC обновлены')
+          (isZh ? '已重新签发企业令牌并同步权限' : 'Токен JWT и права обновлены')
       );
     } else {
       feedback.toast(
@@ -85,237 +88,275 @@ export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     }
   };
 
+  const confirmLogout = () => {
+    feedback.dialog({
+      tone: 'warning',
+      title: isZh ? '退出企业账号' : 'Выход из аккаунта',
+      message: isZh
+        ? '确定要退出当前登录的企业账号吗？已绑定的本机指纹令牌将保留，下次可一键快捷登录。'
+        : 'Выйти из текущего корпоративного аккаунта? Биометрический токен сохранится для быстрого входа.',
+      buttons: [
+        { text: isZh ? '取消' : 'Отмена', style: 'cancel' },
+        { text: isZh ? '确认退出' : 'Выйти', style: 'danger', onPress: logout },
+      ],
+    });
+  };
+
+  const modules = [
+    { ic: '📦', zh: '中俄商品目录库', ru: 'Каталог товаров', route: 'CatalogPicker', show: RBAC.canCreateRfq(role) || RBAC.canSubmitOffer(role) },
+    { ic: '💱', zh: '跨境实时汇率中心', ru: 'Курсы валют ЦБ РФ', route: 'FXCenter', show: RBAC.canViewCommercial(role) },
+    { ic: '▤', zh: '报关单证中心', ru: 'Таможенные документы', route: 'Documents', show: RBAC.canAccessDocuments(role) },
+    { ic: '🧭', zh: '物流运输追踪', ru: 'Трекинг логистики', route: 'Tracking', show: RBAC.canTrackLogistics(role) },
+    { ic: '💳', zh: '跨境结算与对账', ru: 'Расчёты и сверка', route: 'Payments', show: RBAC.canAccessPayments(role) },
+    { ic: '⚠', zh: '异常与纠纷中心', ru: 'Инциденты и риски', route: 'Incidents', show: role !== 'R5_FINANCE' },
+    {
+      ic: '⇅',
+      zh: pendingCount > 0 ? `离线同步队列 (${pendingCount} 待发)` : '离线模式与同步',
+      ru: pendingCount > 0 ? `Офлайн-очередь (${pendingCount})` : 'Офлайн-синхронизация',
+      route: 'OfflineSync',
+      show: RBAC.canUseOfflineSync(role),
+    },
+  ].filter((m) => m.show);
+
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      <HeaderBar title={isZh ? '企业鉴权与组织管理' : 'Профиль, RBAC и организации'} />
-      <ScrollView contentContainerStyle={styles.body}>
-        {/* Real Authenticated Enterprise Profile */}
+      <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+        {/* 1. Airy Borderless Header + Inline Segmented Language Switch */}
+        <View style={styles.heroRow}>
+          <Text style={styles.heroTitle}>{isZh ? '我的' : 'Профиль'}</Text>
+          <View style={styles.langSwitch}>
+            <Pressable style={[styles.langBtn, lang === 'ru' && styles.langBtnActive]} onPress={() => setLang('ru')}>
+              <Text style={[styles.langText, lang === 'ru' && styles.langTextActive]}>RU</Text>
+            </Pressable>
+            <Pressable style={[styles.langBtn, lang === 'zh' && styles.langBtnActive]} onPress={() => setLang('zh')}>
+              <Text style={[styles.langText, lang === 'zh' && styles.langTextActive]}>中文</Text>
+            </Pressable>
+          </View>
+        </View>
+
+        {/* 2. Unified Enterprise Identity & RBAC Card */}
         <View style={styles.profileCard}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{avatarInitials}</Text>
-          </View>
-          <View style={{ flex: 1 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <Text style={styles.name}>{userDisplayName}</Text>
-              <StatusPill label={getRoleLabel(role, lang)} variant="primary" />
+          <View style={styles.profileTop}>
+            <View style={styles.avatar}>
+              <Text style={styles.avatarText}>{avatarInitials}</Text>
             </View>
-            <Text style={styles.email}>{userEmail}</Text>
-            <Text style={styles.companyLine}>
-              🏢 {isZh ? companyNameCn : companyNameRu}
-            </Text>
-            <Text style={styles.perms}>🔒 {authBadgeText}</Text>
-          </View>
-        </View>
-
-        {/* Enterprise RBAC Permissions Matrix */}
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>
-            {isZh ? `企业 RBAC 权限清单（${permissions.length} 项）` : `Права доступа RBAC (${permissions.length})`}
-          </Text>
-          <View style={styles.permWrap}>
-            {permissions.map((perm) => (
-              <View key={perm} style={styles.permChip}>
-                <Text style={styles.permChipText}>✓ {getPermissionLabel(perm, lang)}</Text>
+            <View style={{ flex: 1, gap: 2 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <Text style={styles.name}>{userDisplayName}</Text>
+                <StatusPill label={getRoleLabel(role, lang)} variant="primary" />
               </View>
-            ))}
+              <Text style={styles.companyLine} numberOfLines={1}>
+                🏢 {isZh ? companyNameCn : companyNameRu}
+              </Text>
+              <Text style={styles.email} numberOfLines={1}>
+                {userEmail} · {authBadgeText}
+              </Text>
+            </View>
           </View>
-        </View>
 
-        {/* Enterprise Organization Switcher (Live Django /organizations/switch/ or Demo Fallback) */}
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>
-            {isZh ? '关联企业组织切换（重签 JWT + 权限同步）' : 'Переключение организации (JWT + RBAC)'}
-          </Text>
-          {organizations.length > 0 ? (
-            organizations.map((org) => (
-              <Pressable
-                key={org.companyId}
-                style={[styles.orgRow, org.isActive && styles.orgActive]}
-                disabled={org.isActive || switchingId !== null}
-                onPress={() => handleOrgSwitch(org.companyId)}
-              >
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.orgName}>
-                    {org.country === 'CN' ? '🇨🇳' : '🇷🇺'} {isZh ? org.nameCn : org.nameRu}
-                  </Text>
-                  <Text style={styles.orgRoleSub}>
-                    {getRoleLabel(org.roleCode, lang)}
-                  </Text>
+          {/* Collapsible RBAC Permissions Drawer */}
+          <Pressable style={styles.permToggleRow} onPress={() => setShowPerms((v) => !v)}>
+            <Text style={styles.permToggleTitle}>
+              🔒 {isZh ? `当前角色权限（${permissions.length} 项）` : `Права доступа RBAC (${permissions.length})`}
+            </Text>
+            <Text style={styles.chevron}>{showPerms ? '收起 ▴' : '展开 ▾'}</Text>
+          </Pressable>
+          {showPerms && (
+            <View style={styles.permWrap}>
+              {permissions.map((perm) => (
+                <View key={perm} style={styles.permChip}>
+                  <Text style={styles.permChipText}>✓ {getPermissionLabel(perm, lang)}</Text>
                 </View>
-                {switchingId === org.companyId ? (
-                  <ActivityIndicator size="small" color={THEME.colors.primary} />
-                ) : org.isActive ? (
-                  <StatusPill label={isZh ? '当前' : 'Актив.'} variant="primary" />
-                ) : (
-                  <Text style={styles.switchLink}>{isZh ? '切换 →' : 'Выбрать →'}</Text>
-                )}
-              </Pressable>
-            ))
-          ) : (
-            <>
-              <Pressable
-                style={[styles.orgRow, activeOrg === 'ru_buyer' && styles.orgActive]}
-                onPress={() => setActiveOrg('ru_buyer')}
-              >
-                <Text style={styles.orgName}>🇷🇺 {isZh ? '弗拉基米尔纺织 · R1 采购商' : 'ООО «ВладимирТекстиль» · R1'}</Text>
-                {activeOrg === 'ru_buyer' && <StatusPill label={isZh ? '当前' : 'Актив.'} variant="primary" />}
-              </Pressable>
-              <Pressable
-                style={[styles.orgRow, activeOrg === 'cn_supplier' && styles.orgActive]}
-                onPress={() => {
-                  setActiveOrg('cn_supplier');
-                  navigation.navigate('SupplierQuote');
-                }}
-              >
-                <Text style={styles.orgName}>🇨🇳 {isZh ? '黑龙江纺织 · R2 供应商' : 'Хэйлунцзян Текстиль · R2'}</Text>
-                <Text style={styles.switchLink}>{isZh ? '切换 →' : 'Выбрать →'}</Text>
-              </Pressable>
-            </>
+              ))}
+            </View>
           )}
         </View>
 
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>{isZh ? '界面语言切换 (FR-045)' : 'Язык интерфейса (FR-045)'}</Text>
-          <View style={styles.langRow}>
-            <Pressable style={[styles.langBtn, lang === 'ru' && styles.langBtnActive]} onPress={() => setLang('ru')}>
-              <Text style={[styles.langText, lang === 'ru' && { color: '#FFF' }]}>Русский</Text>
-            </Pressable>
-            <Pressable style={[styles.langBtn, lang === 'zh' && styles.langBtnActive]} onPress={() => setLang('zh')}>
-              <Text style={[styles.langText, lang === 'zh' && { color: '#FFF' }]}>中文 (简体)</Text>
-            </Pressable>
-          </View>
-        </View>
-
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>{isZh ? '角色专属业务入口与系统合规' : 'Модули по роли и 152-ФЗ'}</Text>
-          {[
-            { zh: '📦 中俄商品目录库 (HS / ТН ВЭД)', ru: '📦 Каталог товаров (ТН ВЭД)', route: 'CatalogPicker', show: RBAC.canCreateRfq(role) || RBAC.canSubmitOffer(role) },
-            { zh: '💱 跨境实时汇率中心 (CBR)', ru: '💱 Центр курсов валют ЦБ РФ', route: 'FXCenter', show: RBAC.canViewCommercial(role) },
-            { zh: '▤ 报关单证中心 (UC-08)', ru: '▤ Таможенные документы (UC-08)', route: 'Documents', show: RBAC.canAccessDocuments(role) },
-            { zh: '🧭 物流运输追踪 (UC-09)', ru: '🧭 Трекинг логистики (UC-09)', route: 'Tracking', show: RBAC.canTrackLogistics(role) },
-            { zh: '💳 跨境结算与运费对账 (UC-10)', ru: '💳 Расчёты CIPS / SWIFT (UC-10)', route: 'Payments', show: RBAC.canAccessPayments(role) },
-            { zh: '⚠ 异常上报与纠纷中心', ru: '⚠ Инциденты и риски', route: 'Incidents', show: role !== 'R5_FINANCE' },
-            { zh: `⇅ 离线模式与同步队列 (${pendingCount} 待处理 · UC-13)`, ru: `⇅ Офлайн-очередь (${pendingCount} · UC-13)`, route: 'OfflineSync', show: RBAC.canUseOfflineSync(role) },
-          ]
-            .filter((item) => item.show)
-            .map((item) => (
-              <Pressable key={item.route} style={styles.menuRow} onPress={() => navigation.navigate(item.route)}>
-                <Text style={styles.menuText}>{isZh ? item.zh : item.ru}</Text>
-                <Text style={styles.arrow}>→</Text>
-              </Pressable>
-            ))}
-        </View>
-
-        {/* UC-12 Notification Settings (ALL R1-R6) */}
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>{isZh ? '通知推送设置 (UC-12)' : 'Настройки уведомлений (UC-12)'}</Text>
-          <View style={styles.switchRow}>
-            <Text style={styles.switchLabel}>{isZh ? '订单阶段与履约提醒' : 'Этапы заказов и статусы'}</Text>
-            <Switch value={notifOrder} onValueChange={setNotifOrder} trackColor={{ true: THEME.colors.primary }} />
-          </View>
-          <View style={styles.switchRow}>
-            <Text style={styles.switchLabel}>{isZh ? '单证临期与异常预警' : 'Сроки документов и инциденты'}</Text>
-            <Switch value={notifDoc} onValueChange={setNotifDoc} trackColor={{ true: THEME.colors.primary }} />
-          </View>
-          <View style={styles.switchRow}>
-            <Text style={styles.switchLabel}>{isZh ? '跨境资金到账与对账提醒' : 'Оплаты и подтверждения'}</Text>
-            <Switch value={notifPay} onValueChange={setNotifPay} trackColor={{ true: THEME.colors.primary }} />
-          </View>
-          <View style={styles.switchRow}>
-            <Text style={styles.switchLabel}>{isZh ? '夜间免打扰 (22:00–08:00)' : 'Тихий режим (22:00–08:00)'}</Text>
-            <Switch value={notifQuiet} onValueChange={setNotifQuiet} trackColor={{ true: THEME.colors.primary }} />
-          </View>
-        </View>
-
-        {/* UC-14 User & Permissions Management (R6 Admin ONLY) */}
-        {RBAC.canManageUsers(role) && (
-          <View style={[styles.card, { borderColor: THEME.colors.highlightBorder }]}>
-            <Pressable style={styles.switchRow} onPress={() => setShowAdminMatrix((v) => !v)}>
-              <Text style={[styles.cardTitle, { color: THEME.colors.primary }]}>
-                🛡 {isZh ? '用户与权限管理 (UC-14 · R6 专属)' : 'Управление правами RBAC (UC-14 · R6)'}
-              </Text>
-              <Text style={styles.arrow}>{showAdminMatrix ? '▴' : '▾'}</Text>
-            </Pressable>
-            <Text style={styles.orgRoleSub}>
-              {isZh
-                ? '全平台 14 项核心用例（UC-01..UC-14）与 6 角色权限边界审计矩阵'
-                : 'Матрица разграничения прав R1–R6 по 14 сценариям (UC-01..UC-14)'}
+        {/* 3. Multi-Organization Switcher (shown whenever user has associated organizations) */}
+        {organizations.length > 0 && (
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>
+              {isZh ? '关联企业组织' : 'Корпоративные организации'}
             </Text>
-            {showAdminMatrix && (
-              <View style={{ gap: 6, marginTop: 4 }}>
-                {UC_MATRIX_SUMMARY.map((row) => (
-                  <View key={row.uc} style={styles.ucRow}>
-                    <Text style={styles.ucCode}>{row.uc}</Text>
-                    <Text style={styles.ucName} numberOfLines={1}>{isZh ? row.zh : row.ru}</Text>
-                    <Text style={styles.ucRoles} numberOfLines={1}>{isZh ? row.rolesZh : row.rolesRu}</Text>
+            <View style={styles.groupCard}>
+              {organizations.map((org, idx) => (
+                <Pressable
+                  key={org.companyId}
+                  style={[styles.groupRow, idx > 0 && styles.rowBorder, org.isActive && { backgroundColor: '#F8FAFF' }]}
+                  disabled={org.isActive || switchingId !== null}
+                  onPress={() => handleOrgSwitch(org.companyId)}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.rowTitle}>
+                      {org.country === 'CN' ? '🇨🇳' : '🇷🇺'} {isZh ? org.nameCn : org.nameRu}
+                    </Text>
+                    <Text style={styles.rowSub}>{getRoleLabel(org.roleCode, lang)}</Text>
                   </View>
-                ))}
-              </View>
-            )}
+                  {switchingId === org.companyId ? (
+                    <ActivityIndicator size="small" color={THEME.colors.primary} />
+                  ) : org.isActive ? (
+                    <StatusPill label={isZh ? '当前' : 'Актив.'} variant="primary" />
+                  ) : (
+                    <Text style={styles.linkTxt}>{isZh ? '切换 →' : 'Выбрать →'}</Text>
+                  )}
+                </Pressable>
+              ))}
+            </View>
           </View>
         )}
 
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>{isZh ? 'Django 后端服务地址 (Stage 3)' : 'Сервер Django REST API (Этап 3)'}</Text>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            <TextInput
-              style={{ flex: 1, backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 9, paddingHorizontal: 10, minHeight: 40, fontSize: 12.5 }}
-              value={urlDraft}
-              onChangeText={setUrlDraft}
-              autoCapitalize="none"
-            />
-            <Pressable
-              style={{ backgroundColor: THEME.colors.primary, borderRadius: 9, paddingHorizontal: 14, justifyContent: 'center' }}
-              onPress={async () => {
-                updateServerUrl(urlDraft);
-                const ok = await pingServer();
-                feedback.toast(
-                  ok ? 'success' : 'error',
-                  ok ? (isZh ? '后端在线' : 'Сервер онлайн') : isZh ? '后端未连接' : 'Сервер недоступен',
-                  `${urlDraft}/api/v1/health/`
-                );
-              }}
-            >
-              <Text style={{ color: '#FFF', fontSize: 12, fontWeight: '700' }}>{isZh ? '检测' : 'Проверить'}</Text>
-            </Pressable>
+        {/* 4. Role-Scoped Business Modules */}
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>{isZh ? '业务工作模块' : 'Рабочие модули'}</Text>
+          <View style={styles.groupCard}>
+            {modules.map((item, idx) => (
+              <Pressable
+                key={item.route}
+                style={[styles.groupRow, idx > 0 && styles.rowBorder]}
+                onPress={() => navigation.navigate(item.route)}
+              >
+                <Text style={styles.rowTitle}>
+                  {item.ic}  {isZh ? item.zh : item.ru}
+                </Text>
+                <Text style={styles.arrow}>›</Text>
+              </Pressable>
+            ))}
           </View>
-          <Text style={{ fontSize: 11, color: apiOnline ? THEME.colors.success : THEME.colors.warning }}>
-            {apiOnline
-              ? isZh ? `● 已连接 Django REST API (${apiLatencyMs ?? 0} ms)` : `● Подключено к Django API (${apiLatencyMs ?? 0} мс)`
-              : isZh ? '● 当前处于离线/本地演示模式' : '● Автономный / демо-режим'}
-          </Text>
         </View>
 
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>{isZh ? '生物识别安全令牌 (CH-02)' : 'Биометрический токен (CH-02)'}</Text>
-          <View style={styles.orgRow}>
-            <Text style={[styles.orgName, { flex: 1 }]}>
-              {bioBoundEmail
-                ? isZh ? `👆 已绑定指纹：${bioBoundEmail}` : `👆 Привязан: ${bioBoundEmail}`
-                : isZh ? '未绑定本机指纹（使用密码登录后自动绑定）' : 'Не привязан (привяжется после входа по паролю)'}
-            </Text>
-            {bioBoundEmail && (
-              <Pressable
-                onPress={async () => {
-                  await storage.clearBiometricCreds();
-                  setBioBoundEmail(null);
-                  feedback.toast(
-                    'info',
-                    isZh ? '已解除指纹绑定' : 'Биометрия отвязана',
-                    isZh ? '本地加密指纹令牌已清除' : 'Локальный биометрический токен удалён'
-                  );
-                }}
-              >
-                <Text style={{ fontSize: 12, fontWeight: '700', color: THEME.colors.error }}>
-                  {isZh ? '解绑' : 'Отвязать'}
+        {/* 5. Unified System, Notifications, Biometric & Server Settings */}
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>{isZh ? '系统与安全设置' : 'Система и безопасность'}</Text>
+          <View style={styles.groupCard}>
+            {/* Notification Settings (UC-12) */}
+            <Pressable style={styles.groupRow} onPress={() => setShowNotifPanel((v) => !v)}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.rowTitle}>🔔  {isZh ? '通知推送设置' : 'Уведомления'}</Text>
+                <Text style={styles.rowSub}>
+                  {isZh ? `已开启 ${activeNotifCount}/3 项提醒` : `Включено: ${activeNotifCount}/3`}
                 </Text>
-              </Pressable>
+              </View>
+              <Text style={styles.chevron}>{showNotifPanel ? '▴' : '▾'}</Text>
+            </Pressable>
+            {showNotifPanel && (
+              <View style={styles.subDrawer}>
+                <View style={styles.switchRow}>
+                  <Text style={styles.switchLabel}>{isZh ? '订单阶段与履约提醒' : 'Этапы заказов'}</Text>
+                  <Switch value={notifOrder} onValueChange={setNotifOrder} trackColor={{ true: THEME.colors.primary }} />
+                </View>
+                <View style={styles.switchRow}>
+                  <Text style={styles.switchLabel}>{isZh ? '单证临期与异常预警' : 'Сроки док. и риски'}</Text>
+                  <Switch value={notifDoc} onValueChange={setNotifDoc} trackColor={{ true: THEME.colors.primary }} />
+                </View>
+                <View style={styles.switchRow}>
+                  <Text style={styles.switchLabel}>{isZh ? '跨境资金到账提醒' : 'Оплаты и сверка'}</Text>
+                  <Switch value={notifPay} onValueChange={setNotifPay} trackColor={{ true: THEME.colors.primary }} />
+                </View>
+                <View style={styles.switchRow}>
+                  <Text style={styles.switchLabel}>{isZh ? '夜间免打扰 (22:00–08:00)' : 'Тихий режим (22:00–08:00)'}</Text>
+                  <Switch value={notifQuiet} onValueChange={setNotifQuiet} trackColor={{ true: THEME.colors.primary }} />
+                </View>
+              </View>
+            )}
+
+            {/* Biometric Binding Row */}
+            <View style={[styles.groupRow, styles.rowBorder]}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.rowTitle}>👆  {isZh ? '本机指纹快捷登录' : 'Биометрический вход'}</Text>
+                <Text style={styles.rowSub} numberOfLines={1}>
+                  {bioBoundEmail
+                    ? isZh ? `已绑定 ${bioBoundEmail}` : `Привязан ${bioBoundEmail}`
+                    : isZh ? '密码登录后自动加密绑定' : 'Привяжется после входа по паролю'}
+                </Text>
+              </View>
+              {bioBoundEmail && (
+                <Pressable
+                  onPress={async () => {
+                    await storage.clearBiometricCreds();
+                    setBioBoundEmail(null);
+                    feedback.toast(
+                      'info',
+                      isZh ? '已解除指纹绑定' : 'Биометрия отвязана',
+                      isZh ? '本地加密指纹令牌已清除' : 'Локальный токен удалён'
+                    );
+                  }}
+                >
+                  <Text style={styles.dangerLink}>{isZh ? '解绑' : 'Отвязать'}</Text>
+                </Pressable>
+              )}
+            </View>
+
+            {/* Collapsible Server Config Row */}
+            <Pressable style={[styles.groupRow, styles.rowBorder]} onPress={() => setShowServerPanel((v) => !v)}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.rowTitle}>⚙  {isZh ? '后端服务连接' : 'Подключение к серверу'}</Text>
+                <Text style={[styles.rowSub, { color: apiOnline ? THEME.colors.success : THEME.colors.warning }]}>
+                  {apiOnline
+                    ? isZh ? `● 在线 (${apiLatencyMs ?? 0} ms)` : `● Онлайн (${apiLatencyMs ?? 0} мс)`
+                    : isZh ? '● 离线演示模式' : '● Офлайн-режим'}
+                </Text>
+              </View>
+              <Text style={styles.chevron}>{showServerPanel ? '▴' : '▾'}</Text>
+            </Pressable>
+            {showServerPanel && (
+              <View style={styles.subDrawer}>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <TextInput
+                    style={styles.urlInput}
+                    value={urlDraft}
+                    onChangeText={setUrlDraft}
+                    autoCapitalize="none"
+                  />
+                  <Pressable
+                    style={styles.pingBtn}
+                    onPress={async () => {
+                      updateServerUrl(urlDraft);
+                      const ok = await pingServer();
+                      feedback.toast(
+                        ok ? 'success' : 'error',
+                        ok ? (isZh ? '后端连接正常' : 'Сервер онлайн') : isZh ? '后端未连接' : 'Сервер недоступен',
+                        `${urlDraft}/api/v1/health/`
+                      );
+                    }}
+                  >
+                    <Text style={styles.pingText}>{isZh ? '检测' : 'Тест'}</Text>
+                  </Pressable>
+                </View>
+              </View>
+            )}
+
+            {/* Admin-Only RBAC Audit Matrix (UC-14) */}
+            {RBAC.canManageUsers(role) && (
+              <>
+                <Pressable style={[styles.groupRow, styles.rowBorder]} onPress={() => setShowAdminMatrix((v) => !v)}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.rowTitle, { color: THEME.colors.primary }]}>
+                      🛡  {isZh ? '平台权限审计矩阵 (R6 专属)' : 'Матрица прав RBAC (R6)'}
+                    </Text>
+                    <Text style={styles.rowSub}>
+                      {isZh ? '全平台 14 项核心用例与 6 角色边界' : '14 сценариев и 6 ролей'}
+                    </Text>
+                  </View>
+                  <Text style={styles.chevron}>{showAdminMatrix ? '▴' : '▾'}</Text>
+                </Pressable>
+                {showAdminMatrix && (
+                  <View style={styles.subDrawer}>
+                    {UC_MATRIX_SUMMARY.map((row) => (
+                      <View key={row.uc} style={styles.ucRow}>
+                        <Text style={styles.ucCode}>{row.uc}</Text>
+                        <Text style={styles.ucName} numberOfLines={1}>{isZh ? row.zh : row.ru}</Text>
+                        <Text style={styles.ucRoles} numberOfLines={1}>{isZh ? row.rolesZh : row.rolesRu}</Text>
+                      </View>
+                    ))}
+                  </View>
+                )}
+              </>
             )}
           </View>
         </View>
 
-        <Pressable style={styles.logoutBtn} onPress={logout}>
-          <Text style={styles.logoutText}>{isZh ? '退出当前企业账号' : 'Выйти из корпоративного аккаунта'}</Text>
+        <Pressable style={styles.logoutBtn} onPress={confirmLogout}>
+          <Text style={styles.logoutText}>{isZh ? '退出当前企业账号' : 'Выйти из аккаунта'}</Text>
         </Pressable>
       </ScrollView>
     </SafeAreaView>
@@ -324,28 +365,59 @@ export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: THEME.colors.background },
-  body: { padding: 16, gap: 12, paddingBottom: 32 },
+  body: { paddingHorizontal: 18, paddingTop: 14, paddingBottom: 34, gap: 18 },
+
+  heroRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  heroTitle: { fontSize: 21, fontWeight: '800', color: THEME.colors.text, letterSpacing: -0.3 },
+  langSwitch: {
+    flexDirection: 'row',
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 999,
+    padding: 3,
+  },
+  langBtn: { paddingHorizontal: 12, paddingVertical: 4, borderRadius: 999 },
+  langBtnActive: { backgroundColor: THEME.colors.primary },
+  langText: { fontSize: 11.5, fontWeight: '700', color: THEME.colors.textSecondary },
+  langTextActive: { color: '#FFFFFF' },
+
   profileCard: {
     backgroundColor: THEME.colors.surface,
     borderWidth: 1,
     borderColor: THEME.colors.border,
-    borderRadius: 14,
-    padding: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
+    borderRadius: 16,
+    overflow: 'hidden',
   },
-  avatar: { width: 46, height: 46, borderRadius: 23, backgroundColor: THEME.colors.primary, alignItems: 'center', justifyContent: 'center' },
-  avatarText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
-  name: { fontSize: 15, fontWeight: '800', color: THEME.colors.text },
-  email: { fontSize: 12, color: THEME.colors.textSecondary, marginTop: 2 },
-  companyLine: { fontSize: 12, fontWeight: '700', color: THEME.colors.text, marginTop: 3 },
-  perms: { fontSize: 11, fontWeight: '600', color: THEME.colors.primary, marginTop: 2 },
-  card: { backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 14, padding: 14, gap: 8 },
-  cardTitle: { fontSize: 13, fontWeight: '800', color: THEME.colors.text },
-  permWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  profileTop: { flexDirection: 'row', alignItems: 'center', gap: 13, padding: 15 },
+  avatar: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: THEME.colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: { color: '#FFFFFF', fontSize: 17, fontWeight: '800' },
+  name: { fontSize: 16, fontWeight: '800', color: THEME.colors.text },
+  companyLine: { fontSize: 12.5, fontWeight: '700', color: THEME.colors.text, marginTop: 2 },
+  email: { fontSize: 11.5, color: THEME.colors.textSecondary },
+
+  permToggleRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 15,
+    paddingVertical: 11,
+    borderTopWidth: 1,
+    borderTopColor: THEME.colors.divider,
+    backgroundColor: '#F8FAFF',
+  },
+  permToggleTitle: { fontSize: 12.5, fontWeight: '700', color: THEME.colors.primary },
+  chevron: { fontSize: 12, fontWeight: '700', color: THEME.colors.textSecondary },
+  permWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 15, paddingBottom: 14, backgroundColor: '#F8FAFF' },
   permChip: {
-    backgroundColor: THEME.colors.highlightBg,
+    backgroundColor: THEME.colors.surface,
     borderWidth: 1,
     borderColor: THEME.colors.highlightBorder,
     borderRadius: 8,
@@ -353,22 +425,56 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   permChipText: { fontSize: 11, fontWeight: '700', color: THEME.colors.primary },
-  orgRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 10, borderRadius: 10, backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border, gap: 8 },
-  orgActive: { backgroundColor: THEME.colors.highlightBg, borderColor: THEME.colors.primary },
-  orgName: { fontSize: 12.5, fontWeight: '700', color: THEME.colors.text },
-  orgRoleSub: { fontSize: 11, color: THEME.colors.textSecondary, marginTop: 2 },
-  switchLink: { fontSize: 12, fontWeight: '700', color: THEME.colors.primary },
-  langRow: { flexDirection: 'row', gap: 10 },
-  langBtn: { flex: 1, minHeight: 40, borderRadius: 10, backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border, alignItems: 'center', justifyContent: 'center' },
-  langBtnActive: { backgroundColor: THEME.colors.primary, borderColor: THEME.colors.primary },
-  langText: { fontSize: 13, fontWeight: '700', color: THEME.colors.text },
-  menuRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: THEME.colors.divider },
-  menuText: { fontSize: 13, fontWeight: '600', color: THEME.colors.text },
-  arrow: { fontSize: 14, fontWeight: '700', color: THEME.colors.primary },
-  logoutBtn: { minHeight: 46, borderRadius: 13, backgroundColor: THEME.colors.errorBg, borderWidth: 1, borderColor: '#FECACA', alignItems: 'center', justifyContent: 'center' },
-  logoutText: { color: THEME.colors.error, fontSize: 13.5, fontWeight: '700' },
-  switchRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4 },
+
+  section: { gap: 8 },
+  sectionLabel: { fontSize: 12, fontWeight: '700', color: THEME.colors.textSecondary, paddingHorizontal: 4 },
+  groupCard: {
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 15,
+    overflow: 'hidden',
+  },
+  groupRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 15,
+    paddingVertical: 13,
+    gap: 10,
+  },
+  rowBorder: { borderTopWidth: 1, borderTopColor: THEME.colors.divider },
+  rowTitle: { fontSize: 14, fontWeight: '700', color: THEME.colors.text },
+  rowSub: { fontSize: 11.5, color: THEME.colors.textSecondary, marginTop: 2 },
+  arrow: { fontSize: 18, fontWeight: '600', color: THEME.colors.textMuted },
+  linkTxt: { fontSize: 12.5, fontWeight: '700', color: THEME.colors.primary },
+  dangerLink: { fontSize: 12.5, fontWeight: '700', color: THEME.colors.error },
+
+  subDrawer: {
+    paddingHorizontal: 15,
+    paddingBottom: 13,
+    paddingTop: 4,
+    backgroundColor: THEME.colors.background,
+    borderTopWidth: 1,
+    borderTopColor: THEME.colors.divider,
+    gap: 6,
+  },
+  switchRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 2 },
   switchLabel: { fontSize: 12.5, fontWeight: '600', color: THEME.colors.text, flex: 1 },
+  urlInput: {
+    flex: 1,
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 9,
+    paddingHorizontal: 10,
+    minHeight: 40,
+    fontSize: 12.5,
+    color: THEME.colors.text,
+  },
+  pingBtn: { backgroundColor: THEME.colors.primary, borderRadius: 9, paddingHorizontal: 14, justifyContent: 'center' },
+  pingText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+
   ucRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -380,4 +486,15 @@ const styles = StyleSheet.create({
   ucCode: { fontSize: 11, fontWeight: '800', color: THEME.colors.primary, width: 46 },
   ucName: { fontSize: 11.5, fontWeight: '700', color: THEME.colors.text, flex: 1 },
   ucRoles: { fontSize: 11, fontWeight: '600', color: THEME.colors.textSecondary, maxWidth: 110, textAlign: 'right' },
+
+  logoutBtn: {
+    minHeight: 48,
+    borderRadius: 14,
+    backgroundColor: THEME.colors.errorBg,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  logoutText: { color: THEME.colors.error, fontSize: 14, fontWeight: '800' },
 });
