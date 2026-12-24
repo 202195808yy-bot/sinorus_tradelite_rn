@@ -294,15 +294,23 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
         contentContainerStyle={styles.body}
         refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={refreshLiveData} />}
       >
-        {/* 1. Airy Borderless Greeting Header */}
+        {/* 1. Airy Borderless Greeting Header (RU/ZH safe, no name/role truncation) */}
         <View style={styles.heroHeader}>
           <View style={{ flex: 1, paddingRight: 10 }}>
-            <Text style={styles.greetingTitle} numberOfLines={1}>
-              {isZh ? `你好，${userDisplayName}` : `Добрый день, ${userDisplayName}`}
+            <Text
+              style={[styles.greetingTitle, !isZh && { fontSize: 18 }]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.8}
+            >
+              {isZh ? `你好，${userDisplayName}` : `Привет, ${userDisplayName}`}
             </Text>
             <Pressable style={styles.orgInline} onPress={() => navigation.navigate('MoreTab')}>
               <Text style={styles.orgText} numberOfLines={1}>
-                {isZh ? companyNameCn : companyNameRu} · {getRoleLabel(role, lang)} ▾
+                {isZh ? companyNameCn : companyNameRu}
+              </Text>
+              <Text style={styles.roleTag} numberOfLines={1}>
+                {getRoleLabel(role, lang)} ▾
               </Text>
             </Pressable>
           </View>
@@ -591,9 +599,15 @@ const styles = StyleSheet.create({
   body: { paddingHorizontal: 18, paddingTop: 14, paddingBottom: 32, gap: 18 },
 
   heroHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  greetingTitle: { fontSize: 21, fontWeight: '800', color: THEME.colors.text, letterSpacing: -0.3 },
-  orgInline: { marginTop: 4 },
-  orgText: { fontSize: 13, fontWeight: '600', color: THEME.colors.textSecondary },
+  greetingTitle: { fontSize: 20, fontWeight: '800', color: THEME.colors.text, letterSpacing: -0.3 },
+  orgInline: { marginTop: 4, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  orgText: { fontSize: 12.5, fontWeight: '600', color: THEME.colors.textSecondary, flexShrink: 1 },
+  roleTag: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: THEME.colors.primary,
+    flexShrink: 0,
+  },
 
   summaryCard: {
     backgroundColor: THEME.colors.surface,
