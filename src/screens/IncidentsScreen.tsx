@@ -275,7 +275,12 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
                           onPress={() => navigation.navigate('Documents')}
                         >
                           <Text style={styles.remedyBtnText}>
-                            ▤ {isZh ? '去补单证' : 'К док.'}
+                            ▤{' '}
+                            {role === 'R1_BUYER'
+                              ? isZh ? '查单证/催办' : 'Проверить док.'
+                              : role === 'R4_CUSTOMS'
+                              ? isZh ? '核验单证' : 'Проверить'
+                              : isZh ? '去补单证' : 'Загрузить док.'}
                           </Text>
                         </Pressable>
                       )}
