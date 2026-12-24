@@ -300,19 +300,20 @@ export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ n
           })}
         </ScrollView>
 
-        {/* Role-Specific Quick Bilingual Phrases */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.phraseBar}
-          contentContainerStyle={{ paddingHorizontal: 14, gap: 8, alignItems: 'center' }}
-        >
-          {phrases.map((ph) => (
-            <Pressable key={ph} style={styles.phraseChip} onPress={() => sendMsg(ph)} disabled={sending}>
-              <Text style={styles.phraseText}>{ph}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
+        {/* Role-Specific Quick Bilingual Phrases (fixed non-shrinking container) */}
+        <View style={styles.phraseWrap}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ paddingHorizontal: 14, gap: 8, alignItems: 'center' }}
+          >
+            {phrases.map((ph) => (
+              <Pressable key={ph} style={styles.phraseChip} onPress={() => sendMsg(ph)} disabled={sending}>
+                <Text style={styles.phraseText} numberOfLines={1}>{ph}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
 
         {/* Composer Input Bar (respects Android/iOS bottom safe-area inset) */}
         <View style={[styles.inputBar, { paddingBottom: Math.max(insets.bottom, 10) }]}>
@@ -373,16 +374,24 @@ const styles = StyleSheet.create({
   transText: { fontSize: 11.5, color: THEME.colors.textSecondary, lineHeight: 16 },
   attachBox: { backgroundColor: THEME.colors.highlightBg, borderRadius: 8, padding: 8, marginTop: 2 },
   attachText: { fontSize: 11.5, fontWeight: '700', color: THEME.colors.primary },
-  phraseBar: { maxHeight: 46, backgroundColor: THEME.colors.background },
+  phraseWrap: {
+    height: 48,
+    flexShrink: 0,
+    justifyContent: 'center',
+    backgroundColor: THEME.colors.background,
+    borderTopWidth: 1,
+    borderTopColor: THEME.colors.divider,
+  },
   phraseChip: {
+    height: 32,
+    justifyContent: 'center',
     backgroundColor: THEME.colors.surface,
     borderWidth: 1,
     borderColor: THEME.colors.highlightBorder,
     borderRadius: 999,
     paddingHorizontal: 12,
-    paddingVertical: 6,
   },
-  phraseText: { fontSize: 12, fontWeight: '600', color: THEME.colors.primary },
+  phraseText: { fontSize: 12, fontWeight: '600', color: THEME.colors.primary, includeFontPadding: false },
   inputBar: {
     flexDirection: 'row',
     alignItems: 'center',
