@@ -13,7 +13,7 @@ import { AccessDeniedCard } from '../components/AccessDeniedCard';
 import { feedback } from '../components/FeedbackHost';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
-import { localizeApiMessage } from '../i18n/translations';
+import { localizeNotificationText } from '../i18n/translations';
 import { tradeApi } from '../services/tradeApi';
 import { THEME } from '../theme/theme';
 import { RBAC } from '../utils/rbac';
@@ -48,8 +48,8 @@ export const MessagesScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
           raw.map((n: any) => ({
             id: Number(n.id),
             ntype: String(n.ntype || 'system'),
-            title: localizeApiMessage(String(n.title || ''), lang),
-            body: localizeApiMessage(String(n.body || ''), lang),
+            title: localizeNotificationText(String(n.title || ''), lang),
+            body: localizeNotificationText(String(n.body || ''), lang),
             isRead: Boolean(n.is_read),
             time: String(n.created_at || '').slice(5, 16).replace('T', ' '),
           }))
@@ -104,7 +104,11 @@ export const MessagesScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
   };
 
   const handleMarkAllRead = () => {
+    const unreadIds = notifs.filter((it) => !it.isRead).map((it) => it.id);
     setNotifs((prev) => prev.map((it) => ({ ...it, isRead: true })));
+    if (apiOnline) {
+      unreadIds.forEach((id) => tradeApi.markNotificationRead(id).catch(() => {}));
+    }
     feedback.toast('success', isZh ? '全部通知已标为已读' : 'Все уведомления прочитаны');
   };
 

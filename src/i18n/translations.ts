@@ -208,3 +208,41 @@ export function localizeIncidentDescription(raw: string, lang: Lang): string {
   });
   return mappedLines.join('\n');
 }
+
+export function localizeNotificationText(raw: string, lang: Lang): string {
+  let s = localizeApiMessage(raw, lang);
+  const isZh = lang === 'zh';
+
+  if (isZh) {
+    // Russian notification titles -> Chinese
+    s = s.replace(/Новое сообщение по заказу\s+([A-Za-z0-9-]+)/gi, '订单 $1 收到新消息');
+    s = s.replace(/Инцидент по заказу\s+([A-Za-z0-9-]+)/gi, '订单 $1 异常预警');
+    s = s.replace(/Заказ\s+([A-Za-z0-9-]+)\s*:?/gi, '订单 $1：');
+    s = s.replace(/Кол-во\s*\/\s*数量\s*:?/gi, '数量：');
+    s = s.replace(/Док\s*\/\s*箱唛\s*:?/gi, '运单号：');
+    s = s.replace(/Documents verified and approved/gi, '单证已核验通过');
+    s = s.replace(/Shipment dispatched/gi, '货物已装车发运');
+    s = s.replace(/Payment confirmed/gi, '款项已确认到账');
+    s = s.replace(/Ван Лэй\s*\(王磊\)/g, '王磊');
+    s = s.replace(/Ли Вэй\s*\(Li Wei\)/g, '李伟');
+    s = s.replace(/Чжао Мин\s*\(赵明\)/g, '赵明');
+    s = s.replace(/Чэнь Минь\s*\(陈敏\)/g, '陈敏');
+    s = s.replace(/Чжан Цян\s*\(张强\)/g, '张强');
+    s = s.replace(/Лю Фан\s*\(刘芳\)/g, '刘芳');
+    s = s.replace(/Чжоу Минь\s*\(周敏\)/g, '周敏');
+    s = s.replace(/：\s*·/g, ' ·');
+  } else {
+    // Chinese / English snippets -> Russian
+    s = s.replace(/订单\s*([A-Za-z0-9-]+)\s*收到新消息/g, 'Новое сообщение по заказу $1');
+    s = s.replace(/第\s*(\d+)\s*批已发运\s*[（(]([^）)]+)[）)]\s*[：:]\s*/g, 'Партия №$1 отгружена ($2): ');
+    s = s.replace(/Кол-во\s*\/\s*数量\s*:?/gi, 'Кол-во:');
+    s = s.replace(/Док\s*\/\s*箱唛\s*:?/gi, 'Накладная:');
+    s = s.replace(/运费\s*[：:]/g, 'Фрахт:');
+    s = s.replace(/Documents verified and approved/gi, 'Документы проверены и одобрены');
+    s = s.replace(/Shipment dispatched/gi, 'Партия отгружена');
+    s = s.replace(/货物已装车发运/g, 'Партия погружена и отправлена');
+    s = s.replace(/请核对商业发票和装箱单/g, 'Проверьте коммерческий инвойс и упаковочный лист');
+    s = s.replace(/卖方已确认收款/g, 'Поставщик подтвердил получение оплаты');
+  }
+  return s.trim();
+}
