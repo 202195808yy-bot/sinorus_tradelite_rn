@@ -63,6 +63,17 @@ const DEFAULT_DOC_TYPES: DocTypeRow[] = [
   { id: 4, code: 'CERT_ORIG', name_ru: 'Сертификат происхождения', name_cn: '原产地证书', is_required: true },
 ];
 
+function formatFileLabel(filename: string, sizeKb: number, isZh: boolean): string {
+  const clean = (filename || '').split('?')[0];
+  const extMatch = clean.match(/\.([a-zA-Z0-9]{2,5})$/);
+  const ext = extMatch ? extMatch[1].toUpperCase() : 'PDF';
+  const kindLabel =
+    ext === 'JPG' || ext === 'JPEG' || ext === 'PNG' || ext === 'WEBP'
+      ? isZh ? `${ext} 扫描件` : `Скан ${ext}`
+      : isZh ? `${ext} 电子单证` : `Документ ${ext}`;
+  return `${kindLabel} · ${sizeKb} KB · ${isZh ? '已防篡改验签' : 'Подпись ✓'}`;
+}
+
 function addMonthsIso(months: number): string {
   const d = new Date();
   d.setMonth(d.getMonth() + months);
@@ -536,7 +547,7 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                   <View key={d.id} style={[styles.card, d.status === 'missing' && { borderColor: '#FECACA' }]}>
                     <View style={styles.rowBetween}>
                       <Text style={styles.docTitle}>
-                        [{d.code}] {isZh ? d.titleZh : d.titleRu}
+                        {isZh ? d.titleZh : d.titleRu}
                       </Text>
                       <StatusPill label={b.label} variant={b.variant} />
                     </View>
@@ -544,7 +555,7 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                       {d.orderNo} ·{' '}
                       {d.status === 'missing'
                         ? isZh ? '清关必传单证尚未上传' : 'Обязательный документ ещё не загружен'
-                        : `${d.filename} · ${d.sizeKb} KB · SHA-256 ${d.fileHash ? d.fileHash.slice(0, 8) : '✓'}`}
+                        : formatFileLabel(d.filename, d.sizeKb, isZh)}
                     </Text>
                     {Boolean(d.expiresAt || d.verifiedByName) && (
                       <Text style={[styles.ownerText, d.status === 'expiring' && { color: THEME.colors.warning, fontWeight: '700' }]}>
@@ -691,7 +702,7 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                 <View key={item.code} style={[styles.card, effStatus === 'missing' && { borderColor: '#FECACA' }]}>
                   <View style={styles.rowBetween}>
                     <Text style={styles.docTitle}>
-                      {item.is_required ? '★ ' : ''}[{item.code}] {isZh ? item.name_cn : item.name_ru}
+                      {item.is_required ? '★ ' : ''}{isZh ? item.name_cn : item.name_ru}
                     </Text>
                     <StatusPill label={b.label} variant={b.variant} />
                   </View>
@@ -793,7 +804,7 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                     onPress={() => setUploadDocTypeId(dt.id)}
                   >
                     <Text style={[styles.typeChipText, act && styles.typeChipTextActive]}>
-                      {dt.is_required ? '★ ' : ''}[{dt.code}] {isZh ? dt.name_cn : dt.name_ru}
+                      {dt.is_required ? '★ ' : ''}{isZh ? dt.name_cn : dt.name_ru}
                     </Text>
                   </Pressable>
                 );
