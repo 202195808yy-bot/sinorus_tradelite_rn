@@ -194,6 +194,7 @@ export interface ChatThread {
   lastMsgRu: string;
   lastMsgKey?: string;
   lastSenderName?: string;
+  recentMsgs?: { key: string; senderName: string }[];
   time: string;
   unread: number;
 }

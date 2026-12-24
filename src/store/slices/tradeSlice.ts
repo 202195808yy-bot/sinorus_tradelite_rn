@@ -454,8 +454,12 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
             lastMsgRu: isOrigZh ? trans : orig,
             lastMsgKey,
             lastSenderName: last?.sender_name ? String(last.sender_name) : undefined,
+            recentMsgs: msgs.map((m: any) => ({
+              key: String(m.id ?? m.created_at ?? m.body_original ?? ''),
+              senderName: String(m.sender_name || ''),
+            })),
             time: ts,
-            unread: lastMsgKey ? 1 : 0,
+            unread: msgs.length,
           };
         })
       : null;

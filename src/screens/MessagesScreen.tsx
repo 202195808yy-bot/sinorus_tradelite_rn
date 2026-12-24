@@ -79,14 +79,34 @@ export const MessagesScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
     () =>
       liveThreads.map((t) => {
         const key = t.lastMsgKey || t.time || t.lastMsgZh;
-        const sentByMe =
-          Boolean(t.lastSenderName) &&
-          Boolean(userDisplayName) &&
-          t.lastSenderName!.trim().toLowerCase() === userDisplayName.trim().toLowerCase();
+        const me = (userDisplayName || '').trim().toLowerCase();
+        const isMe = (name?: string) => Boolean(name && me && name.trim().toLowerCase() === me);
+
+        if (Array.isArray(t.recentMsgs) && t.recentMsgs.length > 0) {
+          const watermark = readWatermarks[t.id];
+          if (watermark === key) {
+            return { ...t, unread: 0 };
+          }
+          const idx = watermark ? t.recentMsgs.findIndex((m) => m.key === watermark) : -1;
+          const after = idx >= 0 ? t.recentMsgs.slice(idx + 1) : t.recentMsgs;
+          // Count all messages after last-read watermark sent by counterparty (trailing streak if never opened)
+          let count = 0;
+          if (idx >= 0) {
+            count = after.filter((m) => !isMe(m.senderName)).length;
+          } else {
+            // Never opened on this device: count trailing consecutive messages from counterparty
+            for (let i = after.length - 1; i >= 0; i--) {
+              if (isMe(after[i].senderName)) break;
+              count += 1;
+            }
+          }
+          return { ...t, unread: count };
+        }
+
         const isAlreadyRead = readWatermarks[t.id] === key;
         return {
           ...t,
-          unread: sentByMe || isAlreadyRead ? 0 : t.unread,
+          unread: isMe(t.lastSenderName) || isAlreadyRead ? 0 : t.unread,
         };
       }),
     [liveThreads, readWatermarks, userDisplayName]
