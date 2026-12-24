@@ -45,6 +45,7 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
   const isZh = lang === 'zh';
   const [activeTab, setActiveTab] = useState<'list' | 'report'>('list');
   const [filter, setFilter] = useState<'all' | 'open' | 'in_progress' | 'resolved'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [selectedOrderNo, setSelectedOrderNo] = useState<string>(
     route?.params?.orderNo || orders[0]?.number || 'TR-2026-0418'
   );
@@ -106,7 +107,18 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
     }
   };
 
-  const items = incidents.filter((i) => filter === 'all' || i.status === filter);
+  const items = incidents.filter((i) => {
+    const stOk = filter === 'all' || i.status === filter;
+    const q = searchQuery.trim().toLowerCase();
+    const qOk =
+      !q ||
+      i.orderNo.toLowerCase().includes(q) ||
+      i.titleZh.toLowerCase().includes(q) ||
+      i.titleRu.toLowerCase().includes(q) ||
+      i.descZh.toLowerCase().includes(q) ||
+      i.descRu.toLowerCase().includes(q);
+    return stOk && qOk;
+  });
   const openCount = incidents.filter((i) => i.status === 'open').length;
   const inProgCount = incidents.filter((i) => i.status === 'in_progress').length;
   const resolvedCount = incidents.filter((i) => i.status === 'resolved').length;
@@ -223,6 +235,21 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
       >
         {activeTab === 'list' ? (
           <>
+            <View style={styles.searchWrap}>
+              <TextInput
+                style={styles.searchInput}
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder={isZh ? '🔍 搜索订单号、异常类型或描述…' : '🔍 Поиск по заказу или описанию…'}
+                placeholderTextColor={THEME.colors.textMuted}
+              />
+              {searchQuery.length > 0 && (
+                <Pressable style={styles.clearX} onPress={() => setSearchQuery('')}>
+                  <Text style={styles.clearXText}>✕</Text>
+                </Pressable>
+              )}
+            </View>
+
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
               {[
                 { k: 'all', zh: `全部 (${incidents.length})`, ru: `Все (${incidents.length})` },
@@ -478,6 +505,20 @@ const styles = StyleSheet.create({
   tabText: { fontSize: 13.5, fontWeight: '700', color: THEME.colors.textSecondary },
   tabTextActive: { color: THEME.colors.error },
   body: { padding: 16, gap: 12, paddingBottom: 32 },
+  searchWrap: { position: 'relative' },
+  searchInput: {
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 11,
+    paddingLeft: 12,
+    paddingRight: 34,
+    minHeight: 40,
+    fontSize: 13,
+    color: THEME.colors.text,
+  },
+  clearX: { position: 'absolute', right: 10, top: 10 },
+  clearXText: { fontSize: 14, color: THEME.colors.textMuted, fontWeight: '700' },
   chipRow: { gap: 8 },
   fieldLabel: { fontSize: 12.5, fontWeight: '800', color: THEME.colors.text, marginTop: 2 },
   tplChip: {

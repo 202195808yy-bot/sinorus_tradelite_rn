@@ -227,7 +227,6 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
 
   const filteredTodos = useMemo(() => {
     if (todoFilter === 'all') return activeTodos;
-    if (todoFilter === 'overdue') return activeTodos.filter((t) => t.urgent || t.category === 'overdue');
     return activeTodos.filter((t) => t.category === todoFilter);
   }, [activeTodos, todoFilter]);
 
@@ -236,15 +235,15 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     { k: 'all' as const, zh: '全部', ru: 'Все', count: activeTodos.length },
     {
       k: 'overdue' as const,
-      zh: '紧急',
-      ru: 'Срочно',
-      count: activeTodos.filter((t) => t.urgent || t.category === 'overdue').length,
+      zh: '异常',
+      ru: 'Инциденты',
+      count: activeTodos.filter((t) => t.category === 'overdue').length,
       alert: true,
     },
-    { k: 'rfq' as const, zh: '询报价', ru: 'RFQ', count: activeTodos.filter((t) => t.category === 'rfq').length },
-    { k: 'order' as const, zh: '订单', ru: 'Заказы', count: activeTodos.filter((t) => t.category === 'order').length },
-    { k: 'doc' as const, zh: '单证', ru: 'Документы', count: activeTodos.filter((t) => t.category === 'doc').length },
+    { k: 'doc' as const, zh: '单证', ru: 'Док.', count: activeTodos.filter((t) => t.category === 'doc').length },
     { k: 'finance' as const, zh: '结算', ru: 'Оплаты', count: activeTodos.filter((t) => t.category === 'finance').length },
+    { k: 'order' as const, zh: '订单', ru: 'Заказы', count: activeTodos.filter((t) => t.category === 'order').length },
+    { k: 'rfq' as const, zh: '询报价', ru: 'RFQ', count: activeTodos.filter((t) => t.category === 'rfq').length },
   ].filter((c) => c.k === 'all' || allowedCats.includes(c.k));
 
   const rawLiveEvents = dashboard?.recentEvents ?? [];

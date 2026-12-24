@@ -90,19 +90,20 @@ export function buildCategorizedTodos(params: {
           title: isZh ? `处理异常：${inc.titleZh}` : `Инцидент: ${inc.titleRu}`,
           meta: `${inc.orderNo} · ${isZh ? inc.reporterZh : inc.reporterRu} · ${inc.time}`,
           targetRoute: 'Incidents',
+          targetParams: { orderNo: inc.orderNo },
         });
       });
   }
 
   // 2. Documents — STRICT RBAC:
   //    - R4 Customs & R6 Admin verify pending/expiring customs docs
-  //    - R1 Buyer / R2 Supplier / R3 Logistics only see MISSING docs they need to upload (never verify!)
+  //    - R1 Buyer / R2 Supplier / R3 Logistics see missing/expiring/rejected docs affecting clearance
   //    - R5 Finance is read-only for invoices -> NO document action todos!
   if (RBAC.canVerifyDocuments(role)) {
     documents
-      .filter((d) => d.status === 'pending' || d.status === 'expiring' || d.status === 'missing')
+      .filter((d) => d.status === 'pending' || d.status === 'expiring' || d.status === 'missing' || d.status === 'rejected')
       .forEach((d) => {
-        const isUrgent = d.status === 'missing' || d.status === 'expiring';
+        const isUrgent = d.status === 'missing' || d.status === 'expiring' || d.status === 'rejected';
         items.push({
           id: `todo-doc-${d.id}`,
           category: 'doc',
@@ -113,27 +114,39 @@ export function buildCategorizedTodos(params: {
               ? isZh ? '清关缺件' : 'Нет док.'
               : d.status === 'expiring'
               ? isZh ? '单证临期' : 'Истекает'
+              : d.status === 'rejected'
+              ? isZh ? '已退回重传' : 'Отклонён'
               : isZh ? '待报关核验' : 'На проверке R4',
           badgeVariant: isUrgent ? 'error' : 'primary',
           title: isZh ? `报关核验：${d.titleZh}` : `Тамож. проверка: ${d.titleRu}`,
           meta: `${d.orderNo} · ${d.code} · ${d.filename}`,
           targetRoute: 'Documents',
+          targetParams: { orderNo: d.orderNo, openChecklist: true },
         });
       });
   } else if (RBAC.canUploadDocuments(role)) {
     documents
-      .filter((d) => d.status === 'missing')
+      .filter((d) => d.status === 'missing' || d.status === 'expiring' || d.status === 'rejected')
       .forEach((d) => {
+        const isExpiring = d.status === 'expiring';
+        const isRejected = d.status === 'rejected';
         items.push({
           id: `todo-doc-${d.id}`,
           category: 'doc',
           urgent: true,
           priority: 2,
-          badgeLabel: isZh ? '待补传单证' : 'Загрузить док.',
-          badgeVariant: 'error',
-          title: isZh ? `补传单证：${d.titleZh}` : `Загрузить: ${d.titleRu}`,
+          badgeLabel: isExpiring
+            ? isZh ? '单证临期' : 'Истекает'
+            : isRejected
+            ? isZh ? '退回重传' : 'Отклонён'
+            : isZh ? '清关缺件' : 'Нет док.',
+          badgeVariant: isExpiring ? 'warning' : 'error',
+          title: isExpiring
+            ? isZh ? `单证临期预警：${d.titleZh}` : `Истекает срок: ${d.titleRu}`
+            : isZh ? `跟进单证：${d.titleZh}` : `Документ: ${d.titleRu}`,
           meta: `${d.orderNo} · ${d.code} · ${isZh ? d.ownerZh : d.ownerRu}`,
           targetRoute: 'Documents',
+          targetParams: { orderNo: d.orderNo, openChecklist: true },
         });
       });
   }
