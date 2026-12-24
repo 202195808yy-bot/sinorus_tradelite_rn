@@ -2,14 +2,16 @@ import React, { useMemo, useState } from 'react';
 import { View, Text, Pressable, ScrollView, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
+import { AccessDeniedCard } from '../components/AccessDeniedCard';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
 import { FX_RATES, MOCK_OFFERS, TRANSPORT_META } from '../data/mockData';
 import { THEME } from '../theme/theme';
 import { TransportMode } from '../types/models';
+import { RBAC } from '../utils/rbac';
 
 export const CompareOffersScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang } = useApp();
+  const { lang, role } = useApp();
   const isZh = lang === 'zh';
   const [sortBy, setSortBy] = useState<'price' | 'lead' | 'rating'>('price');
   const [modeOnly, setModeOnly] = useState<'all' | TransportMode>('all');
@@ -21,6 +23,21 @@ export const CompareOffersScreen: React.FC<{ navigation: any }> = ({ navigation 
       sortBy === 'price' ? a.cnyNum - b.cnyNum : sortBy === 'lead' ? a.leadDays - b.leadDays : b.rating - a.rating
     );
   }, [sortBy, modeOnly]);
+
+  if (!RBAC.canCompareOffers(role)) {
+    return (
+      <SafeAreaView style={styles.root} edges={['top']}>
+        <HeaderBar title={isZh ? '比价与确认报价 (UC-04)' : 'Сравнение офферов (UC-04)'} onBack={() => navigation.goBack()} />
+        <AccessDeniedCard
+          ucCode="UC-04"
+          role={role}
+          lang={lang}
+          allowedZh="买方 (R1)"
+          allowedRu="Покупатель (R1)"
+        />
+      </SafeAreaView>
+    );
+  }
 
   const selected = list.find((o) => o.id === selectedId) || list[0] || MOCK_OFFERS[0];
 

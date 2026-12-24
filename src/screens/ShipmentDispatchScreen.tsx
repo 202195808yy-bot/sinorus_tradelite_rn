@@ -2,13 +2,15 @@ import React, { useState } from 'react';
 import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
+import { AccessDeniedCard } from '../components/AccessDeniedCard';
 import { useApp } from '../context/AppContext';
 import { TRANSPORT_META } from '../data/mockData';
 import { THEME } from '../theme/theme';
 import { TransportMode } from '../types/models';
+import { RBAC } from '../utils/rbac';
 
 export const ShipmentDispatchScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang, addSyncOp } = useApp();
+  const { lang, role, addSyncOp } = useApp();
   const isZh = lang === 'zh';
   const [mode, setMode] = useState<TransportMode>('rail');
   const [qty, setQty] = useState('1250');
@@ -17,6 +19,21 @@ export const ShipmentDispatchScreen: React.FC<{ navigation: any }> = ({ navigati
   const [freightCost, setFreightCost] = useState('12800');
   const [payer, setPayer] = useState<'supplier' | 'buyer'>('supplier');
   const [createInvoice, setCreateInvoice] = useState(true);
+
+  if (!RBAC.canDispatchShipment(role)) {
+    return (
+      <SafeAreaView style={styles.root} edges={['top']}>
+        <HeaderBar title={isZh ? '批次发货配置 (UC-06)' : 'Отгрузка партии (UC-06)'} onBack={() => navigation.goBack()} />
+        <AccessDeniedCard
+          ucCode="UC-06"
+          role={role}
+          lang={lang}
+          allowedZh="供应商 (R2)、物流运营商 (R3)"
+          allowedRu="Поставщик (R2), Логист (R3)"
+        />
+      </SafeAreaView>
+    );
+  }
 
   const meta = TRANSPORT_META[mode];
   const qtyNum = parseFloat(qty) || 0;

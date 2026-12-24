@@ -4,13 +4,33 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { useApp } from '../context/AppContext';
 import { HeaderBar } from '../components/HeaderBar';
+import { AccessDeniedCard } from '../components/AccessDeniedCard';
 import { THEME } from '../theme/theme';
+import { RBAC } from '../utils/rbac';
 
 export const ScannerScreen: React.FC = () => {
-  const { lang, addSyncOp } = useApp();
+  const { lang, role, addSyncOp } = useApp();
   const navigation = useNavigation<any>();
   const isZh = lang === 'zh';
   const [code, setCode] = useState('4607012345678');
+
+  if (!RBAC.canScanBarcode(role)) {
+    return (
+      <SafeAreaView style={styles.safe} edges={['top']}>
+        <HeaderBar
+          title={isZh ? '标识编码扫描 (UC-07)' : 'Сканирование кода (UC-07)'}
+          onBack={() => navigation.goBack()}
+        />
+        <AccessDeniedCard
+          ucCode="UC-07"
+          role={role}
+          lang={lang}
+          allowedZh="供应商 (R2)、物流运营商 (R3)、报关代理 (R4)"
+          allowedRu="Поставщик (R2), Логист (R3), Таможня (R4)"
+        />
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>

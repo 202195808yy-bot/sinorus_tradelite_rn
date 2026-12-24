@@ -61,15 +61,15 @@ function getQuickActionsForRole(role: UserRole, pendingSync: number): QuickActio
       return [
         { ic: '▤', zh: '报关核验', ru: 'Проверка док.', route: 'Documents', bg: THEME.colors.highlightBg },
         { ic: '⊞', zh: '口岸扫码', ru: 'Сканер КПП', route: 'Scanner', bg: THEME.colors.successBg },
-        { ic: '🧭', zh: '物流跟踪', ru: 'Трекинг', route: 'Tracking', bg: THEME.colors.railBg },
         { ic: '⚠', zh: '查验异常', ru: 'Риски', route: 'Incidents', bg: THEME.colors.errorBg },
+        offlineTile,
       ];
     case 'R5_FINANCE':
       return [
         { ic: '💳', zh: '跨境结算', ru: 'Расчёты', route: 'Payments', bg: THEME.colors.warningBg },
         { ic: '💱', zh: '实时汇率', ru: 'Курсы', route: 'FXCenter', bg: THEME.colors.railBg },
-        { ic: '▤', zh: '单证查阅', ru: 'Документы', route: 'Documents', bg: THEME.colors.highlightBg },
         { ic: '📦', zh: '订单台账', ru: 'Заказы', route: 'OrdersTab', bg: THEME.colors.successBg },
+        offlineTile,
       ];
     case 'R6_ADMIN':
       return [

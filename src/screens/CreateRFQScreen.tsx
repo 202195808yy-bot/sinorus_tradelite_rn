@@ -2,18 +2,35 @@ import React, { useState } from 'react';
 import { View, Text, TextInput, Pressable, ScrollView, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
+import { AccessDeniedCard } from '../components/AccessDeniedCard';
 import { useApp } from '../context/AppContext';
 import { FX_RATES, TRANSPORT_META } from '../data/mockData';
 import { THEME } from '../theme/theme';
 import { Incoterms, TransportMode } from '../types/models';
+import { RBAC } from '../utils/rbac';
 
 export const CreateRFQScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang, selectedSku, createRfq, fxRates } = useApp();
+  const { lang, role, selectedSku, createRfq, fxRates } = useApp();
   const isZh = lang === 'zh';
   const [itemName, setItemName] = useState(isZh ? selectedSku.titleZh : selectedSku.titleRu);
   const [mode, setMode] = useState<TransportMode>(selectedSku.recommendedMode);
   const [incoterms, setIncoterms] = useState<Incoterms>('CIF');
   const [targetPrice, setTargetPrice] = useState('82300');
+
+  if (!RBAC.canCreateRfq(role)) {
+    return (
+      <SafeAreaView style={styles.root} edges={['top']}>
+        <HeaderBar title={isZh ? '新建询价单 (UC-03)' : 'Новый запрос RFQ (UC-03)'} onBack={() => navigation.goBack()} />
+        <AccessDeniedCard
+          ucCode="UC-03"
+          role={role}
+          lang={lang}
+          allowedZh="买方 (R1)"
+          allowedRu="Покупатель (R1)"
+        />
+      </SafeAreaView>
+    );
+  }
 
   const numPrice = parseFloat(targetPrice) || 0;
   const approxRub = Math.round(numPrice * fxRates.cnyToRub).toLocaleString('ru-RU');

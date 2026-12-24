@@ -2,20 +2,37 @@ import React, { useState } from 'react';
 import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
+import { AccessDeniedCard } from '../components/AccessDeniedCard';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
 import { FX_RATES, TRANSPORT_META } from '../data/mockData';
 import { THEME } from '../theme/theme';
 import { TransportMode } from '../types/models';
+import { RBAC } from '../utils/rbac';
 
 export const SupplierQuoteScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang } = useApp();
+  const { lang, role } = useApp();
   const isZh = lang === 'zh';
   const [price, setPrice] = useState('82300');
   const [moq, setMoq] = useState('500');
   const [leadDays, setLeadDays] = useState('14');
   const [mode, setMode] = useState<TransportMode>('rail');
   const [validUntil, setValidUntil] = useState('2026-12-05');
+
+  if (!RBAC.canSubmitOffer(role)) {
+    return (
+      <SafeAreaView style={styles.root} edges={['top']}>
+        <HeaderBar title={isZh ? '供应商提交报价 (UC-02)' : 'Подача оффера (UC-02)'} onBack={() => navigation.goBack()} />
+        <AccessDeniedCard
+          ucCode="UC-02"
+          role={role}
+          lang={lang}
+          allowedZh="供应商 (R2)"
+          allowedRu="Поставщик (R2)"
+        />
+      </SafeAreaView>
+    );
+  }
 
   const numPrice = parseFloat(price) || 0;
   const approxRub = Math.round(numPrice * FX_RATES.cnyToRub).toLocaleString('ru-RU');

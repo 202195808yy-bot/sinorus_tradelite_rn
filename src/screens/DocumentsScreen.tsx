@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, Pressable, ScrollView, StyleSheet, Alert, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
+import { AccessDeniedCard } from '../components/AccessDeniedCard';
 import { StatusPill, PillVariant } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
 import { getRoleLabel } from '../i18n/translations';
@@ -16,6 +17,21 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
   const [tab, setTab] = useState<'list' | 'matrix' | 'upload'>('list');
   const [filter, setFilter] = useState<'all' | 'missing' | 'expiring' | 'pending'>('all');
   const [verifiedIds, setVerifiedIds] = useState<string[]>([]);
+
+  if (!RBAC.canAccessDocuments(role)) {
+    return (
+      <SafeAreaView style={styles.root} edges={['top']}>
+        <HeaderBar title={isZh ? '报关单证中心' : 'Таможенные документы'} onBack={() => navigation.goBack()} />
+        <AccessDeniedCard
+          ucCode="UC-08"
+          role={role}
+          lang={lang}
+          allowedZh="买方 (R1)、供应商 (R2)、物流运营商 (R3)、报关代理 (R4)"
+          allowedRu="Покупатель (R1), Поставщик (R2), Логист (R3), Таможня (R4)"
+        />
+      </SafeAreaView>
+    );
+  }
 
   const docs = documents.filter((d) => filter === 'all' || d.status === filter);
 

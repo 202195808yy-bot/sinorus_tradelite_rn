@@ -2,17 +2,34 @@ import React, { useState } from 'react';
 import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
+import { AccessDeniedCard } from '../components/AccessDeniedCard';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
 import { MOCK_SHIPMENTS, TRANSPORT_META } from '../data/mockData';
 import { THEME } from '../theme/theme';
+import { RBAC } from '../utils/rbac';
 
 export const TrackingScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang, shipments, isSyncing, refreshLiveData } = useApp();
+  const { lang, role, shipments, isSyncing, refreshLiveData } = useApp();
   const isZh = lang === 'zh';
   const [batchId, setBatchId] = useState(shipments[0]?.id || MOCK_SHIPMENTS[0].id);
   const [provider, setProvider] = useState<'rzd' | '17track' | 'cdek' | 'sf'>('rzd');
   const [trackInput, setTrackInput] = useState('SMGS-2026-1118-8841');
+
+  if (!RBAC.canTrackLogistics(role)) {
+    return (
+      <SafeAreaView style={styles.root} edges={['top']}>
+        <HeaderBar title={isZh ? '物流运输追踪 (UC-09)' : 'Трекинг логистики (UC-09)'} onBack={() => navigation.goBack()} />
+        <AccessDeniedCard
+          ucCode="UC-09"
+          role={role}
+          lang={lang}
+          allowedZh="买方 (R1)、供应商 (R2)、物流运营商 (R3)"
+          allowedRu="Покупатель (R1), Поставщик (R2), Логист (R3)"
+        />
+      </SafeAreaView>
+    );
+  }
 
   const shp = shipments.find((s) => s.id === batchId) || shipments[0] || MOCK_SHIPMENTS[0];
   const tm = TRANSPORT_META[shp.mode];

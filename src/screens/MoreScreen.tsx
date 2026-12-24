@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert, ActivityIndicator, Switch } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
@@ -7,7 +7,7 @@ import { useApp } from '../context/AppContext';
 import { getPermissionLabel, getRoleLabel, localizeApiMessage } from '../i18n/translations';
 import { storage } from '../services/storage';
 import { THEME } from '../theme/theme';
-import { RBAC } from '../utils/rbac';
+import { RBAC, UC_MATRIX_SUMMARY } from '../utils/rbac';
 
 export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const {
@@ -35,6 +35,11 @@ export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const [urlDraft, setUrlDraft] = useState(serverUrl);
   const [bioBoundEmail, setBioBoundEmail] = useState<string | null>(null);
   const [switchingId, setSwitchingId] = useState<number | null>(null);
+  const [notifOrder, setNotifOrder] = useState(true);
+  const [notifDoc, setNotifDoc] = useState(true);
+  const [notifPay, setNotifPay] = useState(true);
+  const [notifQuiet, setNotifQuiet] = useState(false);
+  const [showAdminMatrix, setShowAdminMatrix] = useState(false);
   const isZh = lang === 'zh';
   const pendingCount = syncQueue.filter((s) => s.status !== 'applied').length;
 
@@ -182,10 +187,11 @@ export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
           <Text style={styles.cardTitle}>{isZh ? '角色专属业务入口与系统合规' : 'Модули по роли и 152-ФЗ'}</Text>
           {[
             { zh: '💱 跨境实时汇率中心 (CBR)', ru: '💱 Центр курсов валют ЦБ РФ', route: 'FXCenter', show: RBAC.canViewCommercial(role) },
-            { zh: '▤ 报关单证中心 (3-Tab)', ru: '▤ Таможенные документы', route: 'Documents', show: RBAC.canViewDocuments(role) },
-            { zh: '💳 跨境结算与运费对账', ru: '💳 Расчёты CIPS / SWIFT', route: 'Payments', show: RBAC.canAccessPayments(role) },
+            { zh: '▤ 报关单证中心 (UC-08)', ru: '▤ Таможенные документы (UC-08)', route: 'Documents', show: RBAC.canAccessDocuments(role) },
+            { zh: '🧭 物流运输追踪 (UC-09)', ru: '🧭 Трекинг логистики (UC-09)', route: 'Tracking', show: RBAC.canTrackLogistics(role) },
+            { zh: '💳 跨境结算与运费对账 (UC-10)', ru: '💳 Расчёты CIPS / SWIFT (UC-10)', route: 'Payments', show: RBAC.canAccessPayments(role) },
             { zh: '⚠ 异常上报与纠纷中心', ru: '⚠ Инциденты и риски', route: 'Incidents', show: role !== 'R5_FINANCE' },
-            { zh: `⇅ 离线同步队列 (${pendingCount} 待处理)`, ru: `⇅ Офлайн-очередь (${pendingCount})`, route: 'OfflineSync', show: RBAC.canUseOfflineSync(role) },
+            { zh: `⇅ 离线模式与同步队列 (${pendingCount} 待处理 · UC-13)`, ru: `⇅ Офлайн-очередь (${pendingCount} · UC-13)`, route: 'OfflineSync', show: RBAC.canUseOfflineSync(role) },
           ]
             .filter((item) => item.show)
             .map((item) => (
@@ -195,6 +201,55 @@ export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
               </Pressable>
             ))}
         </View>
+
+        {/* UC-12 Notification Settings (ALL R1-R6) */}
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>{isZh ? '通知推送设置 (UC-12)' : 'Настройки уведомлений (UC-12)'}</Text>
+          <View style={styles.switchRow}>
+            <Text style={styles.switchLabel}>{isZh ? '订单阶段与履约提醒' : 'Этапы заказов и статусы'}</Text>
+            <Switch value={notifOrder} onValueChange={setNotifOrder} trackColor={{ true: THEME.colors.primary }} />
+          </View>
+          <View style={styles.switchRow}>
+            <Text style={styles.switchLabel}>{isZh ? '单证临期与异常预警' : 'Сроки документов и инциденты'}</Text>
+            <Switch value={notifDoc} onValueChange={setNotifDoc} trackColor={{ true: THEME.colors.primary }} />
+          </View>
+          <View style={styles.switchRow}>
+            <Text style={styles.switchLabel}>{isZh ? '跨境资金到账与对账提醒' : 'Оплаты и подтверждения'}</Text>
+            <Switch value={notifPay} onValueChange={setNotifPay} trackColor={{ true: THEME.colors.primary }} />
+          </View>
+          <View style={styles.switchRow}>
+            <Text style={styles.switchLabel}>{isZh ? '夜间免打扰 (22:00–08:00)' : 'Тихий режим (22:00–08:00)'}</Text>
+            <Switch value={notifQuiet} onValueChange={setNotifQuiet} trackColor={{ true: THEME.colors.primary }} />
+          </View>
+        </View>
+
+        {/* UC-14 User & Permissions Management (R6 Admin ONLY) */}
+        {RBAC.canManageUsers(role) && (
+          <View style={[styles.card, { borderColor: THEME.colors.highlightBorder }]}>
+            <Pressable style={styles.switchRow} onPress={() => setShowAdminMatrix((v) => !v)}>
+              <Text style={[styles.cardTitle, { color: THEME.colors.primary }]}>
+                🛡 {isZh ? '用户与权限管理 (UC-14 · R6 专属)' : 'Управление правами RBAC (UC-14 · R6)'}
+              </Text>
+              <Text style={styles.arrow}>{showAdminMatrix ? '▴' : '▾'}</Text>
+            </Pressable>
+            <Text style={styles.orgRoleSub}>
+              {isZh
+                ? '全平台 14 项核心用例（UC-01..UC-14）与 6 角色权限边界审计矩阵'
+                : 'Матрица разграничения прав R1–R6 по 14 сценариям (UC-01..UC-14)'}
+            </Text>
+            {showAdminMatrix && (
+              <View style={{ gap: 6, marginTop: 4 }}>
+                {UC_MATRIX_SUMMARY.map((row) => (
+                  <View key={row.uc} style={styles.ucRow}>
+                    <Text style={styles.ucCode}>{row.uc}</Text>
+                    <Text style={styles.ucName} numberOfLines={1}>{isZh ? row.zh : row.ru}</Text>
+                    <Text style={styles.ucRoles} numberOfLines={1}>{isZh ? row.rolesZh : row.rolesRu}</Text>
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
+        )}
 
         <View style={styles.card}>
           <Text style={styles.cardTitle}>{isZh ? 'Django 后端服务地址 (Stage 3)' : 'Сервер Django REST API (Этап 3)'}</Text>
@@ -306,4 +361,17 @@ const styles = StyleSheet.create({
   arrow: { fontSize: 14, fontWeight: '700', color: THEME.colors.primary },
   logoutBtn: { minHeight: 46, borderRadius: 13, backgroundColor: THEME.colors.errorBg, borderWidth: 1, borderColor: '#FECACA', alignItems: 'center', justifyContent: 'center' },
   logoutText: { color: THEME.colors.error, fontSize: 13.5, fontWeight: '700' },
+  switchRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4 },
+  switchLabel: { fontSize: 12.5, fontWeight: '600', color: THEME.colors.text, flex: 1 },
+  ucRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 5,
+    borderTopWidth: 1,
+    borderTopColor: THEME.colors.divider,
+  },
+  ucCode: { fontSize: 11, fontWeight: '800', color: THEME.colors.primary, width: 46 },
+  ucName: { fontSize: 11.5, fontWeight: '700', color: THEME.colors.text, flex: 1 },
+  ucRoles: { fontSize: 11, fontWeight: '600', color: THEME.colors.textSecondary, maxWidth: 110, textAlign: 'right' },
 });

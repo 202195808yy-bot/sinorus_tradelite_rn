@@ -191,14 +191,10 @@ export function buildCategorizedTodos(params: {
     });
   }
 
-  // 5. Active orders — scoped by role (Finance focuses on settlement, Customs focuses on customs-stage orders)
-  if (role !== 'R5_FINANCE') {
+  // 5. Active orders — only roles participating in order/logistics execution (R1, R2, R3, R6)
+  if (RBAC.canTrackLogistics(role)) {
     orders
-      .filter((o) => {
-        if (o.status === 'delivered') return false;
-        if (role === 'R4_CUSTOMS') return o.status === 'customs' || o.stageCurrent >= 4;
-        return true;
-      })
+      .filter((o) => o.status !== 'delivered')
       .slice(0, 5)
       .forEach((o) => {
         const isCustoms = o.status === 'customs';

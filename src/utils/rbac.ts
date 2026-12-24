@@ -1,79 +1,111 @@
 import { TodoCategoryKey, UserRole } from '../types/models';
 
 /**
- * Authoritative RBAC role matrix mirroring Django backend:
- * - accounts/auth_security.py (ROLE_PERMISSIONS)
- * - core/feed.py (COMMERCIAL_ROLES)
- * - documents/api.py (UPLOAD_ALLOWED_ROLES, SCAN_ALLOWED_ROLES)
- * - finance/api.py (can_submit_payment, can_confirm_receipt)
- * - procurement/api.py (RequestViewSet, OfferViewSet)
+ * Authoritative RBAC matrix strictly matching UC-01 .. UC-14 specification:
+ * UC-01 身份认证:           R1, R2, R3, R4, R5, R6
+ * UC-02 提交报价单 (Offer):  R2 (+ R6)
+ * UC-03 创建询价单 (RFQ):    R1 (+ R6)
+ * UC-04 比价与确认报价单:     R1 (+ R6)
+ * UC-05 标记订单执行阶段:     R2, R3 (+ R6)
+ * UC-06 确认批次发货:         R2, R3 (+ R6)
+ * UC-07 扫描条形码与二维码:   R2, R3, R4 (+ R6)
+ * UC-08 上传并核查单证齐套性: R1, R2, R3, R4 (+ R6)   [NO R5]
+ * UC-09 物流运输追踪:         R1, R2, R3 (+ R6)       [NO R4, NO R5]
+ * UC-10 确认资金到账:         R1, R5 (+ R6)           [NO R2, R3, R4]
+ * UC-11 发送附带翻译的消息:   R1, R2, R3, R4 (+ R6)   [NO R5]
+ * UC-12 通知设置:             R1, R2, R3, R4, R5, R6
+ * UC-13 离线模式运行与同步:   R1, R2, R3, R4, R5, R6
+ * UC-14 用户与权限管理:       R6 only
  */
 export const RBAC = {
-  /** Roles permitted to view commercial contract/payment amounts */
+  /** Commercial amounts visible to Buyer, Supplier, Finance, Admin */
   canViewCommercial(role: UserRole): boolean {
     return role === 'R1_BUYER' || role === 'R2_SUPPLIER' || role === 'R5_FINANCE' || role === 'R6_ADMIN';
   },
 
-  /** Roles permitted to enter Payments / Settlement center */
-  canAccessPayments(role: UserRole): boolean {
-    return role === 'R1_BUYER' || role === 'R5_FINANCE' || role === 'R6_ADMIN';
-  },
-
-  /** Buyer (R1), Buyer-side Finance (R5), or Admin (R6) can submit bank payment proof */
-  canSubmitPayment(role: UserRole): boolean {
-    return role === 'R1_BUYER' || role === 'R5_FINANCE' || role === 'R6_ADMIN';
-  },
-
-  /** Only Supplier-side Finance (R5) or Admin (R6) can confirm payment receipt */
-  canConfirmPayment(role: UserRole): boolean {
-    return role === 'R5_FINANCE' || role === 'R6_ADMIN';
-  },
-
-  /** Only Buyer (R1) or Admin (R6) can create RFQs & compare offers */
-  canCreateRfq(role: UserRole): boolean {
-    return role === 'R1_BUYER' || role === 'R6_ADMIN';
-  },
-
-  /** Only Supplier (R2) or Admin (R6) can submit commercial quotes */
+  /** UC-02: Submit commercial offer (Supplier R2 + Admin R6) */
   canSubmitOffer(role: UserRole): boolean {
     return role === 'R2_SUPPLIER' || role === 'R6_ADMIN';
   },
 
-  /** Documents uploaders: Buyer (R1), Supplier (R2), Logistics (R3), Admin (R6) */
-  canUploadDocuments(role: UserRole): boolean {
-    return role === 'R1_BUYER' || role === 'R2_SUPPLIER' || role === 'R3_LOGISTICS' || role === 'R6_ADMIN';
+  /** UC-03 & UC-04: Create RFQ, compare & confirm offers (Buyer R1 + Admin R6) */
+  canCreateRfq(role: UserRole): boolean {
+    return role === 'R1_BUYER' || role === 'R6_ADMIN';
   },
 
-  /** Only Customs Broker (R4) or Admin (R6) can verify/approve customs documents */
-  canVerifyDocuments(role: UserRole): boolean {
-    return role === 'R4_CUSTOMS' || role === 'R6_ADMIN';
+  canCompareOffers(role: UserRole): boolean {
+    return role === 'R1_BUYER' || role === 'R6_ADMIN';
   },
 
-  /** Read-only document viewers (e.g. R5 Finance checking commercial invoices) */
-  canViewDocuments(role: UserRole): boolean {
-    return true;
+  /** UC-05: Mark order execution stages (Supplier R2, Logistics R3 + Admin R6) */
+  canMarkOrderStage(role: UserRole): boolean {
+    return role === 'R2_SUPPLIER' || role === 'R3_LOGISTICS' || role === 'R6_ADMIN';
   },
 
-  /** Barcode/QR scan: Supplier (R2), Logistics (R3), Customs (R4), Admin (R6) */
-  canScanBarcode(role: UserRole): boolean {
-    return role === 'R2_SUPPLIER' || role === 'R3_LOGISTICS' || role === 'R4_CUSTOMS' || role === 'R6_ADMIN';
-  },
-
-  /** Shipment dispatch: Supplier (R2), Logistics (R3), Admin (R6) */
+  /** UC-06: Confirm batch shipment dispatch (Supplier R2, Logistics R3 + Admin R6) */
   canDispatchShipment(role: UserRole): boolean {
     return role === 'R2_SUPPLIER' || role === 'R3_LOGISTICS' || role === 'R6_ADMIN';
   },
 
-  /** Logistics tracking & offline field queue */
-  canTrackLogistics(role: UserRole): boolean {
-    return role !== 'R5_FINANCE';
-  },
-
-  canUseOfflineSync(role: UserRole): boolean {
+  /** UC-07: Barcode/QR scan (Supplier R2, Logistics R3, Customs R4 + Admin R6) */
+  canScanBarcode(role: UserRole): boolean {
     return role === 'R2_SUPPLIER' || role === 'R3_LOGISTICS' || role === 'R4_CUSTOMS' || role === 'R6_ADMIN';
   },
 
-  /** Which todo categories belong to each role's responsibilities */
+  /** UC-08: Documents center access (Buyer R1, Supplier R2, Logistics R3, Customs R4 + Admin R6; NO R5) */
+  canAccessDocuments(role: UserRole): boolean {
+    return role !== 'R5_FINANCE';
+  },
+
+  /** UC-08 uploaders: Buyer R1, Supplier R2, Logistics R3 + Admin R6 */
+  canUploadDocuments(role: UserRole): boolean {
+    return role === 'R1_BUYER' || role === 'R2_SUPPLIER' || role === 'R3_LOGISTICS' || role === 'R6_ADMIN';
+  },
+
+  /** UC-08 verifier: Customs R4 + Admin R6 */
+  canVerifyDocuments(role: UserRole): boolean {
+    return role === 'R4_CUSTOMS' || role === 'R6_ADMIN';
+  },
+
+  /** UC-09: Logistics tracking (Buyer R1, Supplier R2, Logistics R3 + Admin R6; NO R4, NO R5) */
+  canTrackLogistics(role: UserRole): boolean {
+    return role === 'R1_BUYER' || role === 'R2_SUPPLIER' || role === 'R3_LOGISTICS' || role === 'R6_ADMIN';
+  },
+
+  /** UC-10: Confirm funds / Payments (Buyer R1, Finance R5 + Admin R6) */
+  canAccessPayments(role: UserRole): boolean {
+    return role === 'R1_BUYER' || role === 'R5_FINANCE' || role === 'R6_ADMIN';
+  },
+
+  canSubmitPayment(role: UserRole): boolean {
+    return role === 'R1_BUYER' || role === 'R5_FINANCE' || role === 'R6_ADMIN';
+  },
+
+  canConfirmPayment(role: UserRole): boolean {
+    return role === 'R5_FINANCE' || role === 'R6_ADMIN';
+  },
+
+  /** UC-11: Translated messaging (Buyer R1, Supplier R2, Logistics R3, Customs R4 + Admin R6; NO R5) */
+  canUseChat(role: UserRole): boolean {
+    return role !== 'R5_FINANCE';
+  },
+
+  /** UC-12: Notification settings (ALL R1–R6) */
+  canManageNotifications(_role: UserRole): boolean {
+    return true;
+  },
+
+  /** UC-13: Offline mode & synchronization (ALL R1–R6) */
+  canUseOfflineSync(_role: UserRole): boolean {
+    return true;
+  },
+
+  /** UC-14: User & permissions administration (Admin R6 only) */
+  canManageUsers(role: UserRole): boolean {
+    return role === 'R6_ADMIN';
+  },
+
+  /** Role-scoped todo categories */
   allowedTodoCategories(role: UserRole): TodoCategoryKey[] {
     switch (role) {
       case 'R1_BUYER':
@@ -83,7 +115,7 @@ export const RBAC = {
       case 'R3_LOGISTICS':
         return ['overdue', 'order', 'doc'];
       case 'R4_CUSTOMS':
-        return ['overdue', 'order', 'doc'];
+        return ['overdue', 'doc'];
       case 'R5_FINANCE':
         return ['overdue', 'finance'];
       case 'R6_ADMIN':
@@ -92,3 +124,20 @@ export const RBAC = {
     }
   },
 };
+
+export const UC_MATRIX_SUMMARY: { uc: string; zh: string; ru: string; rolesZh: string; rolesRu: string }[] = [
+  { uc: 'UC-01', zh: '身份认证', ru: 'Аутентификация', rolesZh: 'R1–R6 全角色', rolesRu: 'Все роли R1–R6' },
+  { uc: 'UC-02', zh: '提交报价单 (Offer)', ru: 'Подача оффера', rolesZh: 'R2 供应商', rolesRu: 'R2 Поставщик' },
+  { uc: 'UC-03', zh: '创建询价单 (RFQ)', ru: 'Создание RFQ', rolesZh: 'R1 买方', rolesRu: 'R1 Покупатель' },
+  { uc: 'UC-04', zh: '比价与确认报价单', ru: 'Сравнение офферов', rolesZh: 'R1 买方', rolesRu: 'R1 Покупатель' },
+  { uc: 'UC-05', zh: '标记订单执行阶段', ru: 'Отметка этапов', rolesZh: 'R2 供应 / R3 物流', rolesRu: 'R2, R3' },
+  { uc: 'UC-06', zh: '确认批次发货', ru: 'Подтв. отгрузки', rolesZh: 'R2 供应 / R3 物流', rolesRu: 'R2, R3' },
+  { uc: 'UC-07', zh: '扫描条码与二维码', ru: 'Сканирование кодов', rolesZh: 'R2 / R3 / R4', rolesRu: 'R2, R3, R4' },
+  { uc: 'UC-08', zh: '单证上传与齐套核查', ru: 'Документы и проверка', rolesZh: 'R1 / R2 / R3 / R4', rolesRu: 'R1–R4' },
+  { uc: 'UC-09', zh: '物流运输追踪', ru: 'Трекинг логистики', rolesZh: 'R1 / R2 / R3', rolesRu: 'R1–R3' },
+  { uc: 'UC-10', zh: '确认资金到账', ru: 'Подтв. оплаты', rolesZh: 'R1 买方 / R5 财务', rolesRu: 'R1, R5' },
+  { uc: 'UC-11', zh: '附带翻译的消息', ru: 'Чат с переводом', rolesZh: 'R1 / R2 / R3 / R4', rolesRu: 'R1–R4' },
+  { uc: 'UC-12', zh: '通知设置', ru: 'Уведомления', rolesZh: 'R1–R6 全角色', rolesRu: 'Все роли R1–R6' },
+  { uc: 'UC-13', zh: '离线模式与同步', ru: 'Офлайн и синхрон.', rolesZh: 'R1–R6 全角色', rolesRu: 'Все роли R1–R6' },
+  { uc: 'UC-14', zh: '用户与权限管理', ru: 'Управление RBAC', rolesZh: 'R6 平台管理员', rolesRu: 'R6 Админ' },
+];

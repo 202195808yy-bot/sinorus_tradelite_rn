@@ -2,13 +2,15 @@ import React, { useMemo, useState } from 'react';
 import { View, Text, TextInput, Pressable, ScrollView, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
+import { AccessDeniedCard } from '../components/AccessDeniedCard';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
 import { MOCK_THREADS } from '../data/mockData';
 import { THEME } from '../theme/theme';
+import { RBAC } from '../utils/rbac';
 
 export const MessagesScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang } = useApp();
+  const { lang, role } = useApp();
   const isZh = lang === 'zh';
   const [query, setQuery] = useState('');
   const [cat, setCat] = useState<'all' | 'unread' | 'order' | 'incident' | 'rfq' | 'finance'>('all');
@@ -27,6 +29,21 @@ export const MessagesScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
       return okCat && okQ;
     });
   }, [query, cat]);
+
+  if (!RBAC.canUseChat(role)) {
+    return (
+      <SafeAreaView style={styles.root} edges={['top']}>
+        <HeaderBar title={isZh ? '交易消息中心 (RU↔ZH)' : 'Сообщения по сделкам'} />
+        <AccessDeniedCard
+          ucCode="UC-11"
+          role={role}
+          lang={lang}
+          allowedZh="买方 (R1)、供应商 (R2)、物流运营商 (R3)、报关代理 (R4)"
+          allowedRu="Покупатель (R1), Поставщик (R2), Логист (R3), Таможня (R4)"
+        />
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
