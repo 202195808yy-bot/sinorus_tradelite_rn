@@ -1,27 +1,132 @@
-import React, { useState } from 'react';
-import { View, Text, Pressable, ScrollView, StyleSheet, Alert, RefreshControl } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  View,
+  Text,
+  TextInput,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Alert,
+  RefreshControl,
+  ActivityIndicator,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { HeaderBar } from '../components/HeaderBar';
 import { AccessDeniedCard } from '../components/AccessDeniedCard';
+import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill, PillVariant } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
-import { getRoleLabel } from '../i18n/translations';
+import { getRoleLabel, localizeApiMessage } from '../i18n/translations';
+import { tradeApi } from '../services/tradeApi';
 import { THEME } from '../theme/theme';
 import { RBAC } from '../utils/rbac';
 
+interface DocTypeRow {
+  id: number;
+  code: string;
+  name_ru: string;
+  name_cn: string;
+  is_required: boolean;
+}
+
+interface CompletenessItem {
+  doc_type_id: number;
+  code: string;
+  name_ru: string;
+  name_cn: string;
+  is_required: boolean;
+  status: string;
+  document_id: number | null;
+  expires_at: string | null;
+}
+
+interface CompletenessData {
+  order_id: number | null;
+  order_number: string;
+  required_count: number;
+  uploaded_count: number;
+  verified_count: number;
+  missing_count: number;
+  completion_pct: number;
+  items: CompletenessItem[];
+}
+
+const DEFAULT_DOC_TYPES: DocTypeRow[] = [
+  { id: 1, code: 'CONTRACT', name_ru: 'Внешнеторговый контракт', name_cn: '外贸合同', is_required: true },
+  { id: 2, code: 'INVOICE', name_ru: 'Коммерческий инвойс', name_cn: '商业发票', is_required: true },
+  { id: 3, code: 'PACKING', name_ru: 'Упаковочный лист / СМГС', name_cn: '装箱单 / 运单', is_required: true },
+  { id: 4, code: 'CERT_ORIG', name_ru: 'Сертификат происхождения', name_cn: '原产地证书', is_required: true },
+];
+
 export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang, role, documents, isSyncing, refreshLiveData } = useApp();
+  const { lang, role, orders, documents, apiOnline, isSyncing, refreshLiveData, addSyncOp } = useApp();
   const isZh = lang === 'zh';
   const canUpload = RBAC.canUploadDocuments(role);
   const canVerify = RBAC.canVerifyDocuments(role);
+
   const [tab, setTab] = useState<'list' | 'matrix' | 'upload'>('list');
-  const [filter, setFilter] = useState<'all' | 'missing' | 'expiring' | 'pending'>('all');
-  const [verifiedIds, setVerifiedIds] = useState<string[]>([]);
+  const [filter, setFilter] = useState<'all' | 'verified' | 'pending' | 'expiring' | 'missing'>('all');
+  const [selectedOrderIdx, setSelectedOrderIdx] = useState(0);
+  const [docTypes, setDocTypes] = useState<DocTypeRow[]>(DEFAULT_DOC_TYPES);
+  const [completeness, setCompleteness] = useState<CompletenessData | null>(null);
+  const [localStatusOverride, setLocalStatusOverride] = useState<Record<string, 'verified' | 'rejected'>>({});
+  const [busyDocId, setBusyDocId] = useState<string | null>(null);
+
+  // Upload form state
+  const [uploadDocTypeId, setUploadDocTypeId] = useState<number>(1);
+  const [fileUrlInput, setFileUrlInput] = useState('https://files.tradelite.local/docs/signed_doc_2026.pdf');
+  const [expiresAtInput, setExpiresAtInput] = useState('2027-06-30');
+  const [uploading, setUploading] = useState(false);
+
+  const activeOrder = orders[selectedOrderIdx] || orders[0];
+  const numericOrderId = activeOrder && !Number.isNaN(Number(activeOrder.id)) ? Number(activeOrder.id) : undefined;
+
+  const loadBackendDocMeta = useCallback(async () => {
+    if (!apiOnline) return;
+    try {
+      const [types, comp] = await Promise.all([
+        tradeApi.fetchDocumentTypes().catch(() => null),
+        tradeApi.fetchDocumentCompleteness(numericOrderId).catch(() => null),
+      ]);
+      if (Array.isArray(types) && types.length > 0) {
+        setDocTypes(types);
+        const firstAllowed = types.find((dt: DocTypeRow) => RBAC.canUploadDocType(role, dt.code));
+        if (firstAllowed) setUploadDocTypeId(firstAllowed.id);
+      }
+      if (comp && Array.isArray(comp.items)) {
+        setCompleteness(comp);
+      }
+    } catch {
+      // Fallback to local state
+    }
+  }, [apiOnline, numericOrderId, role]);
+
+  useEffect(() => {
+    loadBackendDocMeta();
+  }, [loadBackendDocMeta]);
+
+  const effectiveDocs = useMemo(
+    () =>
+      documents.map((d) => ({
+        ...d,
+        status: (localStatusOverride[d.id] || d.status) as string,
+      })),
+    [documents, localStatusOverride]
+  );
+
+  const filteredDocs = useMemo(
+    () => effectiveDocs.filter((d) => filter === 'all' || d.status === filter),
+    [effectiveDocs, filter]
+  );
+
+  const allowedUploadTypes = useMemo(
+    () => docTypes.filter((dt) => RBAC.canUploadDocType(role, dt.code)),
+    [docTypes, role]
+  );
 
   if (!RBAC.canAccessDocuments(role)) {
     return (
       <SafeAreaView style={styles.root} edges={['top']}>
-        <HeaderBar title={isZh ? '报关单证中心' : 'Таможенные документы'} onBack={() => navigation.goBack()} />
+        <HeaderBar title={isZh ? '报关单证中心 (UC-08)' : 'Таможенные документы (UC-08)'} onBack={() => navigation.goBack()} />
         <AccessDeniedCard
           ucCode="UC-08"
           role={role}
@@ -33,24 +138,131 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
     );
   }
 
-  const docs = documents.filter((d) => filter === 'all' || d.status === filter);
-
   const badgeFor = (st: string): { label: string; variant: PillVariant } => {
     if (st === 'verified') return { label: isZh ? '已核验' : 'Проверен', variant: 'success' };
-    if (st === 'pending') return { label: isZh ? '待核验' : 'Проверка', variant: 'primary' };
-    if (st === 'expiring') return { label: isZh ? '18天到期' : '18 дн.', variant: 'warning' };
-    return { label: isZh ? '缺失必传' : 'Отсутств.', variant: 'error' };
+    if (st === 'uploaded' || st === 'pending') return { label: isZh ? '待核验' : 'На проверке', variant: 'primary' };
+    if (st === 'expiring') return { label: isZh ? '临期预警' : 'Истекает', variant: 'warning' };
+    if (st === 'rejected') return { label: isZh ? '已退回' : 'Отклонён', variant: 'error' };
+    return { label: isZh ? '缺失必传' : 'Отсутствует', variant: 'error' };
   };
+
+  const handleVerify = async (docId: string, title: string) => {
+    setBusyDocId(docId);
+    try {
+      const numId = Number(docId);
+      if (apiOnline && !Number.isNaN(numId)) {
+        await tradeApi.verifyDocument(numId);
+      }
+      setLocalStatusOverride((prev) => ({ ...prev, [docId]: 'verified' }));
+      await loadBackendDocMeta();
+      Alert.alert(
+        isZh ? '报关单证核验通过' : 'Документ подтверждён',
+        isZh ? `已通过 R4 报关验真：${title}` : `Верифицирован брокером R4: ${title}`
+      );
+    } catch (err: any) {
+      const msg = err?.response?.data?.detail || (isZh ? '核验失败，请确认当前为 R4 报关代理账号' : 'Ошибка проверки');
+      Alert.alert(isZh ? '核验受限' : 'Ошибка', localizeApiMessage(String(msg), lang));
+    } finally {
+      setBusyDocId(null);
+    }
+  };
+
+  const handleReject = async (docId: string, title: string) => {
+    setBusyDocId(docId);
+    try {
+      const numId = Number(docId);
+      if (apiOnline && !Number.isNaN(numId)) {
+        await tradeApi.rejectDocument(numId);
+      }
+      setLocalStatusOverride((prev) => ({ ...prev, [docId]: 'rejected' }));
+      await loadBackendDocMeta();
+      Alert.alert(
+        isZh ? '已退回重传' : 'Документ отклонён',
+        isZh ? `已退回「${title}」，责任方将收到补传通知。` : `«${title}» возвращён на повторную загрузку.`
+      );
+    } catch (err: any) {
+      const msg = err?.response?.data?.detail || (isZh ? '退回操作失败' : 'Ошибка отклонения');
+      Alert.alert(isZh ? '操作失败' : 'Ошибка', localizeApiMessage(String(msg), lang));
+    } finally {
+      setBusyDocId(null);
+    }
+  };
+
+  const handleUploadSubmit = async () => {
+    const cleanUrl = fileUrlInput.trim();
+    if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) {
+      Alert.alert(
+        isZh ? '请提供有效单证链接' : 'Укажите корректную ссылку',
+        isZh ? '请输入以 https:// 开头的单证文件地址。' : 'URL файла должен начинаться с https://'
+      );
+      return;
+    }
+    const chosenType = docTypes.find((dt) => dt.id === uploadDocTypeId) || allowedUploadTypes[0];
+    if (!chosenType) return;
+
+    setUploading(true);
+    try {
+      if (apiOnline) {
+        await tradeApi.uploadDocument({
+          order: numericOrderId,
+          doc_type: chosenType.id,
+          file_url: cleanUrl,
+          expires_at: expiresAtInput.trim() || undefined,
+          size_kb: 320,
+        });
+        await Promise.all([refreshLiveData(), loadBackendDocMeta()]);
+        Alert.alert(
+          isZh ? '单证上传成功' : 'Документ загружен',
+          isZh
+            ? `已上传「${chosenType.name_cn}」并自动生成 SHA-256 校验值，等待 R4 报关代理核验。`
+            : `«${chosenType.name_ru}» загружен (SHA-256) и отправлен на проверку R4.`
+        );
+        setTab('list');
+      } else {
+        addSyncOp({
+          id: `doc-up-${Date.now()}`,
+          op: 'UPLOAD · document',
+          orderNo: activeOrder?.number || 'TR-2026-0418',
+          time: isZh ? '刚刚' : 'Сейчас',
+          status: 'pending',
+          titleZh: `离线上传单证：${chosenType.name_cn}`,
+          titleRu: `Офлайн-загрузка: ${chosenType.name_ru}`,
+        });
+        Alert.alert(
+          isZh ? '已加入离线同步队列' : 'Добавлено в офлайн-очередь',
+          isZh ? '联网后将自动上传至 Django 单证库。' : 'Будет отправлено на сервер при восстановлении сети.'
+        );
+        setTab('list');
+      }
+    } catch (err: any) {
+      const msg = err?.response?.data?.detail || (isZh ? '上传失败，请检查角色权限或文件参数' : 'Ошибка загрузки');
+      Alert.alert(isZh ? '上传未通过' : 'Ошибка загрузки', localizeApiMessage(String(msg), lang));
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  // Fallback completeness calculation when offline
+  const compPct = completeness
+    ? completeness.completion_pct
+    : effectiveDocs.length > 0
+    ? Math.round((effectiveDocs.filter((d) => d.status !== 'missing').length / effectiveDocs.length) * 100)
+    : 0;
+  const compUploaded = completeness
+    ? completeness.uploaded_count
+    : effectiveDocs.filter((d) => d.status !== 'missing').length;
+  const compRequired = completeness ? completeness.required_count : effectiveDocs.length;
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      <HeaderBar title={isZh ? '报关单证中心' : 'Таможенные документы'} onBack={() => navigation.goBack()} />
+      <HeaderBar title={isZh ? '报关单证中心 (UC-08)' : 'Таможенные документы (UC-08)'} onBack={() => navigation.goBack()} />
 
+      {/* 3-Tab Bar */}
       <View style={styles.tabBar}>
         {[
-          { k: 'list', zh: `单证列表 (${documents.length})`, ru: `Список (${documents.length})`, show: true },
-          { k: 'matrix', zh: '完整性矩阵', ru: 'Комплектность', show: true },
-          { k: 'upload', zh: '📷 拍照上传', ru: '📷 Загрузка', show: canUpload },
+          { k: 'list', zh: `单证列表 (${effectiveDocs.length})`, ru: `Список (${effectiveDocs.length})`, show: true },
+          { k: 'matrix', zh: '齐套性矩阵', ru: 'Комплектность', show: true },
+          { k: 'upload', zh: '📷 上传单证', ru: '📷 Загрузка', show: canUpload },
         ]
           .filter((tb) => tb.show)
           .map((tb) => {
@@ -65,114 +277,270 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
 
       <ScrollView
         contentContainerStyle={styles.body}
-        refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={refreshLiveData} />}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            refreshing={isSyncing}
+            onRefresh={async () => {
+              await refreshLiveData();
+              await loadBackendDocMeta();
+            }}
+          />
+        }
       >
-        <View style={styles.orderStrip}>
-          <Text style={styles.orderStripText}>
-            🔒 {getRoleLabel(role, lang)} ·{' '}
-            {canVerify
-              ? isZh ? '权限：审核/验真/放行报关单证' : 'Права: проверка и верификация R4'
-              : canUpload
-              ? isZh ? '权限：上传本方责任单证（不可自审）' : 'Права: загрузка своих документов'
-              : isZh ? '权限：只读查阅商业单证（不可上传/审核）' : 'Права: только просмотр документов'}
+        {/* Role Permission Banner */}
+        <View style={styles.roleStrip}>
+          <Text style={styles.roleStripTitle}>
+            🔒 {getRoleLabel(role, lang)} · {isZh ? '单证职责说明' : 'Права по документам'}
           </Text>
+          <Text style={styles.roleStripSub}>{RBAC.docUploadHint(role, isZh)}</Text>
         </View>
 
-        <View style={styles.progressCard}>
-          <View style={styles.rowBetween}>
-            <Text style={styles.progressTitle}>{isZh ? '必传单证齐备度（铁路清关包）' : 'Комплектность пакета (Ж/Д)'}</Text>
-            <Text style={styles.progressPct}>75% · 3/4</Text>
-          </View>
-          <View style={styles.track}>
-            <View style={[styles.fill, { width: '75%' }]} />
-          </View>
-          <Text style={styles.warnText}>
-            {isZh ? '⚠ 缺失：SMGS 国际铁路联运单（汽运为 CMR / 海运为 B/L）' : '⚠ Отсутствует: Ж/Д накладная СМГС'}
-          </Text>
-        </View>
+        {/* Order Selector Strip */}
+        {orders.length > 0 && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+            {orders.slice(0, 6).map((o, idx) => {
+              const act = idx === selectedOrderIdx;
+              return (
+                <Pressable
+                  key={o.id}
+                  style={[styles.orderChip, act && styles.orderChipActive]}
+                  onPress={() => setSelectedOrderIdx(idx)}
+                >
+                  <Text style={[styles.orderChipText, act && { color: THEME.colors.primary, fontWeight: '800' }]}>
+                    {o.number}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        )}
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-          {[
-            { k: 'all', zh: '全部 (4)', ru: 'Все (4)' },
-            { k: 'missing', zh: '缺失 (1)', ru: 'Нет (1)' },
-            { k: 'expiring', zh: '30天临期 (1)', ru: '≤30 дн. (1)' },
-            { k: 'pending', zh: '待核验 (1)', ru: 'Проверка (1)' },
-          ].map((c) => (
-            <Pressable key={c.k} style={[styles.chip, filter === c.k && styles.chipActive]} onPress={() => setFilter(c.k as any)}>
-              <Text style={[styles.chipText, filter === c.k && styles.chipTextActive]}>{isZh ? c.zh : c.ru}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
+        {/* TAB 1: DOCUMENT LIST */}
+        {tab === 'list' && (
+          <>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+              {[
+                { k: 'all', zh: `全部 (${effectiveDocs.length})`, ru: `Все (${effectiveDocs.length})` },
+                { k: 'verified', zh: `已核验 (${effectiveDocs.filter((d) => d.status === 'verified').length})`, ru: `Проверено (${effectiveDocs.filter((d) => d.status === 'verified').length})` },
+                { k: 'pending', zh: `待核验 (${effectiveDocs.filter((d) => d.status === 'pending').length})`, ru: `Проверка (${effectiveDocs.filter((d) => d.status === 'pending').length})` },
+                { k: 'expiring', zh: `临期 (${effectiveDocs.filter((d) => d.status === 'expiring').length})`, ru: `Истекает (${effectiveDocs.filter((d) => d.status === 'expiring').length})` },
+                { k: 'missing', zh: `缺失 (${effectiveDocs.filter((d) => d.status === 'missing').length})`, ru: `Нет (${effectiveDocs.filter((d) => d.status === 'missing').length})` },
+              ].map((c) => (
+                <Pressable key={c.k} style={[styles.chip, filter === c.k && styles.chipActive]} onPress={() => setFilter(c.k as any)}>
+                  <Text style={[styles.chipText, filter === c.k && styles.chipTextActive]}>{isZh ? c.zh : c.ru}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
 
-        {docs.map((d) => {
-          const effStatus = verifiedIds.includes(d.id) ? 'verified' : d.status;
-          const b = badgeFor(effStatus);
-          return (
-            <View key={d.id} style={[styles.card, effStatus === 'missing' && { borderColor: '#FECACA' }]}>
-              <View style={styles.rowBetween}>
-                <Text style={styles.docTitle}>{isZh ? d.titleZh : d.titleRu}</Text>
-                <StatusPill label={b.label} variant={b.variant} />
+            {filteredDocs.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <Text style={styles.emptyText}>
+                  {isZh ? '当前筛选条件下暂无单证记录' : 'Документы по фильтру не найдены'}
+                </Text>
               </View>
-              <Text style={styles.docMeta}>
-                {effStatus === 'missing'
-                  ? isZh
-                    ? '本单为 🚂 铁路运输，清关必传 SMGS 运单'
-                    : 'Обязательно для 🚂 Ж/Д таможенной очистки'
-                  : `${d.filename} · ${d.sizeKb} KB · SHA-256 ✓`}
-              </Text>
-              <View style={styles.rowBetween}>
-                <Text style={styles.ownerText}>{isZh ? `责任方：${d.ownerZh}` : `Ответств.: ${d.ownerRu}`}</Text>
-                <View style={{ flexDirection: 'row', gap: 6 }}>
-                  {effStatus === 'pending' && canVerify && (
-                    <Pressable
-                      style={[styles.smallBtn, { backgroundColor: THEME.colors.successBg }]}
-                      onPress={() => {
-                        setVerifiedIds((prev) => [...prev, d.id]);
-                        Alert.alert(
-                          isZh ? '报关单证已核验通过' : 'Документ проверен',
-                          isZh ? `已通过 R4 报关核验：${d.titleZh}` : `Верифицирован: ${d.titleRu}`
-                        );
-                      }}
-                    >
-                      <Text style={[styles.smallBtnText, { color: THEME.colors.success }]}>
-                        {isZh ? '✓ 审核通过' : '✓ Проверить'}
+            ) : (
+              filteredDocs.map((d) => {
+                const b = badgeFor(d.status);
+                const isBusy = busyDocId === d.id;
+                const roleCanUploadThis = canUpload && RBAC.canUploadDocType(role, d.code);
+                return (
+                  <View key={d.id} style={[styles.card, d.status === 'missing' && { borderColor: '#FECACA' }]}>
+                    <View style={styles.rowBetween}>
+                      <Text style={styles.docTitle}>
+                        [{d.code}] {isZh ? d.titleZh : d.titleRu}
                       </Text>
-                    </Pressable>
-                  )}
-                  {effStatus === 'missing' && canUpload ? (
-                    <Pressable
-                      style={styles.smallBtn}
-                      onPress={() =>
-                        Alert.alert(isZh ? '上传单证' : 'Загрузка', isZh ? `正在上传 ${d.titleZh}` : `Загрузка: ${d.titleRu}`)
-                      }
-                    >
-                      <Text style={styles.smallBtnText}>{isZh ? '立即上传' : 'Загрузить'}</Text>
-                    </Pressable>
-                  ) : (
-                    <Pressable
-                      style={styles.smallBtn}
-                      onPress={() =>
-                        Alert.alert(isZh ? '只读预览' : 'Просмотр', `${d.filename} · SHA-256 ✓`)
-                      }
-                    >
-                      <Text style={styles.smallBtnText}>{isZh ? '预览' : 'Открыть'}</Text>
-                    </Pressable>
-                  )}
-                </View>
-              </View>
-            </View>
-          );
-        })}
+                      <StatusPill label={b.label} variant={b.variant} />
+                    </View>
+                    <Text style={styles.docMeta}>
+                      {d.orderNo} ·{' '}
+                      {d.status === 'missing'
+                        ? isZh ? '清关必传单证尚未上传' : 'Обязательный документ ещё не загружен'
+                        : `${d.filename} · ${d.sizeKb} KB · SHA-256 ✓`}
+                    </Text>
+                    <View style={styles.rowBetween}>
+                      <Text style={styles.ownerText}>{isZh ? `责任方：${d.ownerZh}` : `Ответств.: ${d.ownerRu}`}</Text>
+                      <View style={{ flexDirection: 'row', gap: 6 }}>
+                        {isBusy ? (
+                          <ActivityIndicator size="small" color={THEME.colors.primary} />
+                        ) : (
+                          <>
+                            {d.status === 'pending' && canVerify && (
+                              <>
+                                <Pressable
+                                  style={[styles.smallBtn, { backgroundColor: THEME.colors.successBg }]}
+                                  onPress={() => handleVerify(d.id, isZh ? d.titleZh : d.titleRu)}
+                                >
+                                  <Text style={[styles.smallBtnText, { color: THEME.colors.success }]}>
+                                    {isZh ? '✓ 核验通过' : '✓ Подтв.'}
+                                  </Text>
+                                </Pressable>
+                                <Pressable
+                                  style={[styles.smallBtn, { backgroundColor: THEME.colors.errorBg }]}
+                                  onPress={() => handleReject(d.id, isZh ? d.titleZh : d.titleRu)}
+                                >
+                                  <Text style={[styles.smallBtnText, { color: THEME.colors.error }]}>
+                                    {isZh ? '✕ 退回' : '✕ Откл.'}
+                                  </Text>
+                                </Pressable>
+                              </>
+                            )}
+                            {d.status === 'missing' && roleCanUploadThis && (
+                              <Pressable
+                                style={styles.smallBtn}
+                                onPress={() => {
+                                  const matchType = docTypes.find((dt) => dt.code === d.code);
+                                  if (matchType) setUploadDocTypeId(matchType.id);
+                                  setTab('upload');
+                                }}
+                              >
+                                <Text style={styles.smallBtnText}>{isZh ? '去上传 →' : 'Загрузить →'}</Text>
+                              </Pressable>
+                            )}
+                          </>
+                        )}
+                      </View>
+                    </View>
+                  </View>
+                );
+              })
+            )}
+          </>
+        )}
 
-        {canUpload && (
-          <Pressable
-            style={styles.primaryBtn}
-            onPress={() => Alert.alert(isZh ? '拍照上传单证' : 'Загрузка документа', isZh ? '将自动计算 SHA-256 校验值并缓存离线。' : 'SHA-256 расчёт и офлайн-кэширование.')}
-          >
-            <Text style={styles.primaryBtnText}>
-              {isZh ? '📷 拍摄 / 上传单证（自动 SHA-256 验签）' : '📷 Сфотографировать / Загрузить (SHA-256)'}
+        {/* TAB 2: COMPLETENESS MATRIX */}
+        {tab === 'matrix' && (
+          <>
+            <View style={styles.progressCard}>
+              <View style={styles.rowBetween}>
+                <Text style={styles.progressTitle}>
+                  {isZh
+                    ? `订单 ${completeness?.order_number || activeOrder?.number || ''} 必传单证齐套度`
+                    : `Комплектность заказа ${completeness?.order_number || activeOrder?.number || ''}`}
+                </Text>
+                <Text style={[styles.progressPct, compPct === 100 && { color: THEME.colors.success }]}>
+                  {compPct}% · {compUploaded}/{compRequired}
+                </Text>
+              </View>
+              <View style={styles.track}>
+                <View
+                  style={[
+                    styles.fill,
+                    {
+                      width: `${Math.min(100, Math.max(5, compPct))}%`,
+                      backgroundColor: compPct === 100 ? THEME.colors.success : THEME.colors.warning,
+                    },
+                  ]}
+                />
+              </View>
+              {completeness && completeness.missing_count > 0 && (
+                <Text style={styles.warnText}>
+                  ⚠ {isZh ? `尚缺 ${completeness.missing_count} 份必传单证，请提醒对应责任方上传` : `Отсутствует обязательных документов: ${completeness.missing_count}`}
+                </Text>
+              )}
+            </View>
+
+            {(completeness?.items || DEFAULT_DOC_TYPES.map((dt) => {
+              const found = effectiveDocs.find((d) => d.code === dt.code);
+              return {
+                doc_type_id: dt.id,
+                code: dt.code,
+                name_ru: dt.name_ru,
+                name_cn: dt.name_cn,
+                is_required: dt.is_required,
+                status: found ? found.status : 'missing',
+                document_id: found ? Number(found.id) || null : null,
+                expires_at: null,
+              };
+            })).map((item) => {
+              const b = badgeFor(item.status);
+              const canRoleUpload = canUpload && RBAC.canUploadDocType(role, item.code);
+              return (
+                <View key={item.code} style={styles.card}>
+                  <View style={styles.rowBetween}>
+                    <Text style={styles.docTitle}>
+                      {item.is_required ? '★ ' : ''}[{item.code}] {isZh ? item.name_cn : item.name_ru}
+                    </Text>
+                    <StatusPill label={b.label} variant={b.variant} />
+                  </View>
+                  <View style={styles.rowBetween}>
+                    <Text style={styles.docMeta}>
+                      {item.expires_at
+                        ? isZh ? `有效期至：${item.expires_at}` : `Действует до: ${item.expires_at}`
+                        : item.is_required
+                        ? isZh ? '清关必传项' : 'Обязательно для таможни'
+                        : isZh ? '选传项' : 'Необязательно'}
+                    </Text>
+                    {item.status === 'missing' && canRoleUpload && (
+                      <Pressable
+                        style={styles.smallBtn}
+                        onPress={() => {
+                          setUploadDocTypeId(item.doc_type_id);
+                          setTab('upload');
+                        }}
+                      >
+                        <Text style={styles.smallBtnText}>{isZh ? '去补传 →' : 'Загрузить →'}</Text>
+                      </Pressable>
+                    )}
+                  </View>
+                </View>
+              );
+            })}
+          </>
+        )}
+
+        {/* TAB 3: UPLOAD FORM (STRICTLY PER-ROLE DOC TYPES) */}
+        {tab === 'upload' && canUpload && (
+          <View style={styles.card}>
+            <Text style={styles.progressTitle}>
+              {isZh ? '选择本角色可上传的单证类型' : 'Выберите тип документа (по вашей роли)'}
             </Text>
-          </Pressable>
+            <View style={styles.typeWrap}>
+              {allowedUploadTypes.map((dt) => {
+                const act = uploadDocTypeId === dt.id;
+                return (
+                  <Pressable
+                    key={dt.id}
+                    style={[styles.typeChip, act && styles.typeChipActive]}
+                    onPress={() => setUploadDocTypeId(dt.id)}
+                  >
+                    <Text style={[styles.typeChipText, act && styles.typeChipTextActive]}>
+                      [{dt.code}] {isZh ? dt.name_cn : dt.name_ru}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <Text style={styles.fieldLabel}>{isZh ? '单证文件地址 (HTTPS · 自动计算 SHA-256)' : 'URL документа (HTTPS · SHA-256)'}</Text>
+            <TextInput
+              style={styles.input}
+              value={fileUrlInput}
+              onChangeText={setFileUrlInput}
+              autoCapitalize="none"
+              placeholder="https://..."
+              placeholderTextColor={THEME.colors.textMuted}
+            />
+
+            <Text style={styles.fieldLabel}>{isZh ? '有效期截止日期（选填，YYYY-MM-DD）' : 'Срок действия (необяз., ГГГГ-ММ-ДД)'}</Text>
+            <TextInput
+              style={styles.input}
+              value={expiresAtInput}
+              onChangeText={setExpiresAtInput}
+              placeholder="2027-06-30"
+              placeholderTextColor={THEME.colors.textMuted}
+            />
+
+            <Pressable style={styles.primaryBtn} onPress={handleUploadSubmit} disabled={uploading}>
+              {uploading ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text style={styles.primaryBtnText}>
+                  {isZh ? '📷 提交单证至后端并生成 SHA-256 验签' : '📷 Отправить документ (SHA-256)'}
+                </Text>
+              )}
+            </Pressable>
+          </View>
         )}
       </ScrollView>
     </SafeAreaView>
@@ -187,26 +555,48 @@ const styles = StyleSheet.create({
   tabText: { fontSize: 12.5, fontWeight: '600', color: THEME.colors.textSecondary },
   tabTextActive: { color: THEME.colors.primary, fontWeight: '800' },
   body: { padding: 16, gap: 10, paddingBottom: 32 },
-  orderStrip: { backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.highlightBorder, borderRadius: 10, padding: 11 },
-  orderStripText: { fontSize: 12.5, fontWeight: '700', color: THEME.colors.text },
+  roleStrip: { backgroundColor: THEME.colors.highlightBg, borderWidth: 1, borderColor: THEME.colors.highlightBorder, borderRadius: 11, padding: 11, gap: 4 },
+  roleStripTitle: { fontSize: 12.5, fontWeight: '800', color: THEME.colors.primary },
+  roleStripSub: { fontSize: 11.5, lineHeight: 17, color: THEME.colors.text },
+  orderChip: { paddingHorizontal: 11, paddingVertical: 6, borderRadius: 8, backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.border },
+  orderChipActive: { backgroundColor: THEME.colors.highlightBg, borderColor: THEME.colors.primary },
+  orderChipText: { fontSize: 12, fontWeight: '600', color: THEME.colors.textSecondary },
   progressCard: { backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 12, padding: 12, gap: 6 },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
-  progressTitle: { fontSize: 13, fontWeight: '700', color: THEME.colors.text },
+  progressTitle: { fontSize: 13, fontWeight: '800', color: THEME.colors.text, flex: 1 },
   progressPct: { fontSize: 12.5, fontWeight: '800', color: THEME.colors.warning },
   track: { height: 7, borderRadius: 4, backgroundColor: THEME.colors.border, overflow: 'hidden' },
-  fill: { height: 7, backgroundColor: THEME.colors.success },
-  warnText: { fontSize: 11, fontWeight: '600', color: THEME.colors.error },
+  fill: { height: 7 },
+  warnText: { fontSize: 11.5, fontWeight: '600', color: THEME.colors.error },
   chipRow: { gap: 8 },
   chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.border },
   chipActive: { backgroundColor: THEME.colors.primary, borderColor: THEME.colors.primary },
   chipText: { fontSize: 12, fontWeight: '600', color: THEME.colors.textSecondary },
   chipTextActive: { color: '#FFFFFF' },
-  card: { backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 13, padding: 14, gap: 6 },
+  emptyCard: { backgroundColor: THEME.colors.surface, borderRadius: 13, padding: 20, alignItems: 'center', borderWidth: 1, borderColor: THEME.colors.border },
+  emptyText: { fontSize: 13, color: THEME.colors.textSecondary },
+  card: { backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 13, padding: 14, gap: 7 },
   docTitle: { fontSize: 13.5, fontWeight: '800', color: THEME.colors.text, flex: 1 },
   docMeta: { fontSize: 12, color: THEME.colors.textSecondary },
   ownerText: { fontSize: 11.5, color: THEME.colors.textMuted },
-  smallBtn: { backgroundColor: THEME.colors.highlightBg, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
+  smallBtn: { backgroundColor: THEME.colors.highlightBg, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 8 },
   smallBtnText: { fontSize: 11.5, fontWeight: '700', color: THEME.colors.primary },
-  primaryBtn: { minHeight: 46, borderRadius: 12, backgroundColor: THEME.colors.primary, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
+  typeWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  typeChip: { paddingHorizontal: 11, paddingVertical: 7, borderRadius: 9, backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border },
+  typeChipActive: { backgroundColor: THEME.colors.primary, borderColor: THEME.colors.primary },
+  typeChipText: { fontSize: 12, fontWeight: '600', color: THEME.colors.textSecondary },
+  typeChipTextActive: { color: '#FFFFFF', fontWeight: '700' },
+  fieldLabel: { fontSize: 12, fontWeight: '700', color: THEME.colors.text, marginTop: 4 },
+  input: {
+    minHeight: 42,
+    backgroundColor: THEME.colors.background,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 10,
+    paddingHorizontal: 11,
+    fontSize: 13,
+    color: THEME.colors.text,
+  },
+  primaryBtn: { minHeight: 46, borderRadius: 12, backgroundColor: THEME.colors.primary, alignItems: 'center', justifyContent: 'center', marginTop: 6 },
   primaryBtnText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '700' },
 });

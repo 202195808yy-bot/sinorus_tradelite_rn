@@ -67,6 +67,41 @@ export const RBAC = {
     return role === 'R4_CUSTOMS' || role === 'R6_ADMIN';
   },
 
+  /** Per-document-type upload ownership matching Django documents/rules.py */
+  canUploadDocType(role: UserRole, docCode: string): boolean {
+    if (role === 'R6_ADMIN') return true;
+    const c = (docCode || '').toUpperCase();
+    if (c === 'CONTRACT') return role === 'R1_BUYER' || role === 'R2_SUPPLIER';
+    if (c === 'INVOICE' || c === 'CERT_ORIG') return role === 'R2_SUPPLIER';
+    if (c === 'PACKING' || c === 'SMGS' || c === 'CMR' || c === 'BL' || c === 'AWB') {
+      return role === 'R2_SUPPLIER' || role === 'R3_LOGISTICS';
+    }
+    return role === 'R1_BUYER' || role === 'R2_SUPPLIER' || role === 'R3_LOGISTICS';
+  },
+
+  docUploadHint(role: UserRole, isZh: boolean): string {
+    switch (role) {
+      case 'R1_BUYER':
+        return isZh
+          ? '采购商负责上传双方签章的外贸合同回签件（CONTRACT）；发票、装箱单与产地证由供应商/物流上传。'
+          : 'Покупатель загружает подписанный контракт (CONTRACT). Инвойс, упаковочный лист и сертификат загружают поставщик и логист.';
+      case 'R2_SUPPLIER':
+        return isZh
+          ? '供应商负责上传出口单证套件：外贸合同（CONTRACT）、商业发票（INVOICE）、装箱单（PACKING）及原产地证书（CERT_ORIG）。'
+          : 'Поставщик загружает экспортный пакет: контракт (CONTRACT), инвойс (INVOICE), упаковочный лист (PACKING) и сертификат (CERT_ORIG).';
+      case 'R3_LOGISTICS':
+        return isZh
+          ? '物流服务商负责上传随货装箱单（PACKING）与跨境运单（CMR/SMGS/B/L）。'
+          : 'Логистический партнёр загружает упаковочный лист (PACKING) и транспортную накладную.';
+      case 'R4_CUSTOMS':
+        return isZh
+          ? '报关代理（R4）专属负责核验/验真/退回清关单证，不直接上传贸易单证。'
+          : 'Таможенный брокер (R4) проверяет и подтверждает документы (загрузка выполняется сторонами сделки).';
+      default:
+        return isZh ? '管理员可查阅并协同管理全部报关单证。' : 'Администратор имеет полный обзор документов.';
+    }
+  },
+
   /** UC-09: Logistics tracking (Buyer R1, Supplier R2, Logistics R3 + Admin R6; NO R4, NO R5) */
   canTrackLogistics(role: UserRole): boolean {
     return role === 'R1_BUYER' || role === 'R2_SUPPLIER' || role === 'R3_LOGISTICS' || role === 'R6_ADMIN';

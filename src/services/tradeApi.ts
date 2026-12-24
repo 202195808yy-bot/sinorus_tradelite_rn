@@ -228,6 +228,39 @@ export const tradeApi = {
     return Array.isArray(res.data) ? res.data : res.data?.results || [];
   },
 
+  async fetchDocumentTypes() {
+    const res = await apiClient.get('/documents/types/');
+    return Array.isArray(res.data) ? res.data : [];
+  },
+
+  async fetchDocumentCompleteness(orderId?: number) {
+    const res = await apiClient.get('/documents/completeness/', {
+      params: orderId ? { order: orderId } : undefined,
+    });
+    return res.data;
+  },
+
+  async verifyDocument(docId: number) {
+    const res = await apiClient.post(`/documents/${docId}/verify/`, {});
+    return res.data;
+  },
+
+  async rejectDocument(docId: number) {
+    const res = await apiClient.post(`/documents/${docId}/reject/`, {});
+    return res.data;
+  },
+
+  async uploadDocument(payload: {
+    order?: number;
+    doc_type: number;
+    file_url: string;
+    expires_at?: string;
+    size_kb?: number;
+  }) {
+    const res = await apiClient.post('/documents/upload/', payload);
+    return res.data;
+  },
+
   async fetchPayments() {
     const res = await apiClient.get('/payments/');
     return Array.isArray(res.data) ? res.data : res.data?.results || [];
