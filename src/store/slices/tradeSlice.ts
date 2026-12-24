@@ -293,6 +293,7 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
           reporterRu: it.reporter_name || 'Участник сделки',
           time: (it.created_at || '').slice(5, 16).replace('T', ' '),
           photosCount: it.photo_url ? 1 : 0,
+          photoUrl: it.photo_url || undefined,
         }))
       : null;
 
@@ -502,6 +503,7 @@ export const reportIncidentThunk = createAsyncThunk(
       incidentType: IncidentItem['type'];
       description: string;
       photoUrl?: string;
+      localPhotoUri?: string;
     },
     { rejectWithValue }
   ) => {
@@ -651,8 +653,9 @@ const tradeSlice = createSlice({
         state.isLoading = false;
       })
       .addCase(reportIncidentThunk.fulfilled, (state, action) => {
-        const { orderNo, incidentType, description, photoUrl } = action.payload.payload;
+        const { orderNo, incidentType, description, photoUrl, localPhotoUri } = action.payload.payload;
         const realId = action.payload.createdId || `inc-${Date.now()}`;
+        const displayPhoto = localPhotoUri || photoUrl;
         const titleMapZh: Record<IncidentItem['type'], string> = {
           customs_hold: '口岸查验滞留',
           delay: '跨境运输延误',
@@ -679,7 +682,8 @@ const tradeSlice = createSlice({
           reporterZh: '当前用户',
           reporterRu: 'Текущий пользователь',
           time: new Date().toISOString().slice(5, 16).replace('T', ' '),
-          photosCount: photoUrl ? 1 : 0,
+          photosCount: displayPhoto ? 1 : 0,
+          photoUrl: displayPhoto,
         });
       })
       .addCase(updateIncidentStatusThunk.fulfilled, (state, action) => {

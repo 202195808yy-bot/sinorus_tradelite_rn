@@ -175,8 +175,9 @@ export function useApp() {
       incidentType: IncidentItem['type'],
       description: string,
       orderId?: number,
-      photoUrl?: string
-    ) => dispatch(reportIncidentThunk({ orderId, orderNo, incidentType, description, photoUrl })).unwrap(),
+      photoUrl?: string,
+      localPhotoUri?: string
+    ) => dispatch(reportIncidentThunk({ orderId, orderNo, incidentType, description, photoUrl, localPhotoUri })).unwrap(),
     updateIncidentStatus: async (
       incidentId: string,
       status: 'in_progress' | 'resolved',

@@ -147,6 +147,7 @@ export interface IncidentItem {
   reporterRu: string;
   time: string;
   photosCount: number;
+  photoUrl?: string;
 }
 
 export interface DocumentItem {

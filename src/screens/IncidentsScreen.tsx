@@ -44,7 +44,7 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
   } = useApp();
   const isZh = lang === 'zh';
   const [activeTab, setActiveTab] = useState<'list' | 'report'>('list');
-  const [filter, setFilter] = useState<'all' | 'open' | 'in_progress' | 'resolved'>('all');
+  const [filter, setFilter] = useState<'all' | 'open' | 'resolved'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedOrderNo, setSelectedOrderNo] = useState<string>(
     route?.params?.orderNo || orders[0]?.number || 'TR-2026-0418'
@@ -65,6 +65,7 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
   const [resolvingItem, setResolvingItem] = useState<IncidentItem | null>(null);
   const [resolutionNote, setResolutionNote] = useState('');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [previewPhoto, setPreviewPhoto] = useState<{ uri: string; title: string } | null>(null);
 
   const canHandleIncident = role !== 'R5_FINANCE';
   const resolvePresets = isZh
@@ -108,7 +109,12 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
   };
 
   const items = incidents.filter((i) => {
-    const stOk = filter === 'all' || i.status === filter;
+    const stOk =
+      filter === 'all'
+        ? true
+        : filter === 'resolved'
+        ? i.status === 'resolved'
+        : i.status !== 'resolved';
     const q = searchQuery.trim().toLowerCase();
     const qOk =
       !q ||
@@ -119,8 +125,7 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
       i.descRu.toLowerCase().includes(q);
     return stOk && qOk;
   });
-  const openCount = incidents.filter((i) => i.status === 'open').length;
-  const inProgCount = incidents.filter((i) => i.status === 'in_progress').length;
+  const openCount = incidents.filter((i) => i.status !== 'resolved').length;
   const resolvedCount = incidents.filter((i) => i.status === 'resolved').length;
 
   const types: { key: IncidentItem['type']; zh: string; ru: string }[] = [
@@ -166,7 +171,14 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
 
     setSubmitting(true);
     try {
-      const res = await reportIncident(targetOrderNo, incType, clean, validOrderId, photoRef);
+      const res = await reportIncident(
+        targetOrderNo,
+        incType,
+        clean,
+        validOrderId,
+        photoRef,
+        evidencePhoto || undefined
+      );
 
       if (res.mode === 'offline' || !apiOnline) {
         addSyncOp({
@@ -254,7 +266,6 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
               {[
                 { k: 'all', zh: `全部 (${incidents.length})`, ru: `Все (${incidents.length})` },
                 { k: 'open', zh: `待处理 (${openCount})`, ru: `Открыто (${openCount})` },
-                { k: 'in_progress', zh: `协商中 (${inProgCount})`, ru: `В работе (${inProgCount})` },
                 { k: 'resolved', zh: `已解决 (${resolvedCount})`, ru: `Решено (${resolvedCount})` },
               ].map((c) => (
                 <Pressable
@@ -281,11 +292,9 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
                       label={
                         it.status === 'resolved'
                           ? isZh ? '已解决' : 'Решено'
-                          : it.status === 'open'
-                          ? isZh ? '待处理' : 'Открыт'
-                          : isZh ? '协商中' : 'В работе'
+                          : isZh ? '待处理' : 'Открыт'
                       }
-                      variant={it.status === 'resolved' ? 'success' : it.status === 'open' ? 'error' : 'warning'}
+                      variant={it.status === 'resolved' ? 'success' : 'error'}
                     />
                     {RBAC.canUseChat(role) && (
                       <Pressable onPress={() => navigation.navigate('ChatDetail', { orderNo: it.orderNo })}>
@@ -301,20 +310,33 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
                       : `Автор: ${it.reporterRu} · ${it.time} · 📷 ${it.photosCount} фото`}
                   </Text>
 
-                  {/* Lifecycle Action Bar: open -> in_progress -> resolved + contextual remediation shortcut */}
+                  {/* Clickable Evidence Photo Thumbnail Preview */}
+                  {Boolean(it.photoUrl) && (
+                    <Pressable
+                      style={styles.evidenceRow}
+                      onPress={() =>
+                        setPreviewPhoto({
+                          uri: it.photoUrl!,
+                          title: `${it.orderNo} · ${isZh ? it.titleZh : it.titleRu}`,
+                        })
+                      }
+                    >
+                      <Image source={{ uri: it.photoUrl }} style={styles.evidenceThumb} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.evidenceTitle}>
+                          📷 {isZh ? '现场留证照片（点击查看大图）' : 'Фотофиксация (нажмите для просмотра)'}
+                        </Text>
+                        <Text style={styles.evidenceSub} numberOfLines={1}>
+                          {it.orderNo} · {it.time}
+                        </Text>
+                      </View>
+                      <Text style={styles.chatLink}>{isZh ? '查看 →' : 'Откр. →'}</Text>
+                    </Pressable>
+                  )}
+
+                  {/* Clean 2-state Action Bar: contextual remediation shortcut + Mark Resolved */}
                   {canHandleIncident && it.status !== 'resolved' && (
                     <View style={styles.actionBar}>
-                      {it.status === 'open' && (
-                        <Pressable
-                          style={styles.progressBtn}
-                          disabled={updatingId === it.id}
-                          onPress={() => handleStartProgress(it)}
-                        >
-                          <Text style={styles.progressBtnText}>
-                            ▶ {isZh ? '接单协商' : 'Взять в работу'}
-                          </Text>
-                        </Pressable>
-                      )}
                       {(it.type === 'documents' || it.type === 'customs_hold') && RBAC.canAccessDocuments(role) && (
                         <Pressable
                           style={styles.remedyBtn}
@@ -486,6 +508,27 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
               </Pressable>
             </View>
           </View>
+        </View>
+      </Modal>
+      {/* Full-Screen Evidence Photo Preview Modal */}
+      <Modal
+        visible={Boolean(previewPhoto)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewPhoto(null)}
+      >
+        <View style={styles.photoModalBg}>
+          <View style={styles.photoModalHeader}>
+            <Text style={styles.photoModalTitle} numberOfLines={1}>
+              {previewPhoto?.title || ''}
+            </Text>
+            <Pressable style={styles.photoModalClose} onPress={() => setPreviewPhoto(null)}>
+              <Text style={styles.photoModalCloseTxt}>{isZh ? '关闭 ✕' : 'Закрыть ✕'}</Text>
+            </Pressable>
+          </View>
+          {previewPhoto && (
+            <Image source={{ uri: previewPhoto.uri }} style={styles.photoModalImg} resizeMode="contain" />
+          )}
         </View>
       </Modal>
     </SafeAreaView>
@@ -676,4 +719,36 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   modalConfirmTxt: { fontSize: 13.5, fontWeight: '800', color: '#FFFFFF' },
+
+  evidenceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: THEME.colors.background,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 10,
+    padding: 8,
+    marginTop: 2,
+  },
+  evidenceThumb: { width: 46, height: 46, borderRadius: 8, backgroundColor: THEME.colors.border },
+  evidenceTitle: { fontSize: 12, fontWeight: '700', color: THEME.colors.text },
+  evidenceSub: { fontSize: 11, color: THEME.colors.textSecondary, marginTop: 2 },
+  photoModalBg: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.92)',
+    justifyContent: 'center',
+    padding: 18,
+    gap: 14,
+  },
+  photoModalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  photoModalTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '700', flex: 1 },
+  photoModalClose: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+  },
+  photoModalCloseTxt: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '700' },
+  photoModalImg: { width: '100%', height: '72%', borderRadius: 12 },
 });
