@@ -188,6 +188,13 @@ export const tradeApi = {
     return res.data;
   },
 
+  async confirmOffer(offerId: number, signatureSha256: string) {
+    const res = await apiClient.post(`/offers/${offerId}/confirm/`, {
+      signature_sha256: signatureSha256,
+    });
+    return res.data;
+  },
+
   async completeOrderStage(orderId: number, payload: { stage_code: string; actual_date?: string; note?: string }) {
     const res = await apiClient.post(`/orders/${orderId}/stages/${payload.stage_code}/complete/`, payload);
     return res.data;

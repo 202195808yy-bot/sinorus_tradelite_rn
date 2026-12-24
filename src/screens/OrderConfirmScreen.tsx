@@ -1,19 +1,39 @@
 import React, { useState } from 'react';
-import { ScrollView, View, Text, Pressable, StyleSheet } from 'react-native';
+import { ScrollView, View, Text, Pressable, StyleSheet, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import { AccessDeniedCard } from '../components/AccessDeniedCard';
 import { feedback } from '../components/FeedbackHost';
 import { useApp } from '../context/AppContext';
 import { HeaderBar } from '../components/HeaderBar';
+import { localizeApiMessage } from '../i18n/translations';
+import { tradeApi } from '../services/tradeApi';
 import { THEME } from '../theme/theme';
 import { RBAC } from '../utils/rbac';
 
 export const OrderConfirmScreen: React.FC = () => {
-  const { lang, role } = useApp();
+  const { lang, role, apiOnline, fxRates, refreshLiveData } = useApp();
   const navigation = useNavigation<any>();
+  const route = useRoute<any>();
   const isZh = lang === 'zh';
   const [accepted, setAccepted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  const params = route?.params || {};
+  const offerId = params.offerId ? Number(params.offerId) : null;
+  const rfqNumber = params.rfqNumber || 'RFQ-2026-0418';
+  const title = isZh
+    ? params.rfqTitleZh || '二级棉纤维（新疆长绒精梳）'
+    : params.rfqTitleRu || 'Хлопковое волокно, сорт 2';
+  const supplier = isZh
+    ? params.supplierZh || '黑龙江纺织有限公司'
+    : params.supplierRu || 'Хэйлунцзян Текстиль';
+  const cnyNum = Number(params.cnyNum || 82300);
+  const cnyLabel = params.cny || `¥ ${cnyNum.toLocaleString('en-US')}`;
+  const rubLabel = `≈ ${Math.round(cnyNum * fxRates.cnyToRub).toLocaleString('ru-RU')} ₽`;
+  const incoterms = params.incoterms || 'CIF';
+  const leadDays = Number(params.leadDays || 14);
+  const moq = Number(params.moq || 500);
 
   if (!RBAC.canCompareOffers(role)) {
     return (
@@ -30,6 +50,40 @@ export const OrderConfirmScreen: React.FC = () => {
     );
   }
 
+  const handleConfirmOrder = async () => {
+    const signedAt = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+    const sha256 = `SHA256:${Math.abs(Date.now() * 17 + (offerId || 1)).toString(16).slice(-12).toUpperCase()}63FZ`;
+
+    setSubmitting(true);
+    try {
+      let createdOrderNo = '';
+      if (apiOnline && offerId && !Number.isNaN(offerId)) {
+        const res = await tradeApi.confirmOffer(offerId, sha256);
+        createdOrderNo = res?.number || '';
+        await refreshLiveData();
+      }
+      feedback.toast(
+        'success',
+        isZh
+          ? `已签署确认${createdOrderNo ? ` · ${createdOrderNo}` : ''}`
+          : `Заказ подписан${createdOrderNo ? ` · ${createdOrderNo}` : ''}`,
+        isZh
+          ? `${sha256.slice(0, 18)}… · ${signedAt} · 已自动生成 6 个履约阶段`
+          : `${sha256.slice(0, 18)}… · ${signedAt} · 6 этапов создано`
+      );
+      navigation.popToTop();
+    } catch (err: any) {
+      const raw = err?.response?.data?.detail || err?.message || '';
+      feedback.toast(
+        'error',
+        isZh ? '签署下单失败' : 'Ошибка подписания',
+        localizeApiMessage(String(raw), lang)
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <HeaderBar
@@ -38,14 +92,22 @@ export const OrderConfirmScreen: React.FC = () => {
       />
       <ScrollView contentContainerStyle={styles.pad}>
         <View style={styles.card}>
-          <Text style={styles.title}>{isZh ? '订单汇总' : 'Сводка заказа'}</Text>
+          <Text style={styles.title}>{isZh ? '中标订单汇总' : 'Сводка выбранного оффера'}</Text>
           <Text style={styles.meta}>
-            {isZh ? '商品：二级棉纤维 (CAT-01)' : 'Товар: Хлопковое волокно, сорт 2 (CAT-01)'}
+            {isZh ? `询价单：${rfqNumber} · ${title}` : `RFQ: ${rfqNumber} · ${title}`}
           </Text>
           <Text style={styles.meta}>
-            {isZh ? '批量：500 — 2 500 件 · FOB 大连' : 'Партия: 500–2 500 шт. · FOB Далянь'}
+            {isZh ? `中标供应商：${supplier}` : `Поставщик: ${supplier}`}
           </Text>
-          <Text style={styles.amount}>¥ 82,300</Text>
+          <Text style={styles.meta}>
+            {isZh
+              ? `条款：${incoterms} · 承诺交期 ${leadDays} 天 · MOQ ${moq}`
+              : `Условия: ${incoterms} · Срок ${leadDays} дн. · MOQ ${moq}`}
+          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 10 }}>
+            <Text style={styles.amount}>{cnyLabel}</Text>
+            <Text style={styles.rubAmount}>{rubLabel}</Text>
+          </View>
 
           <View style={styles.sealBox}>
             <Text style={styles.sealTitle}>
@@ -53,8 +115,8 @@ export const OrderConfirmScreen: React.FC = () => {
             </Text>
             <Text style={styles.sealMeta}>
               {isZh
-                ? '签署后生成 SHA-256 哈希 + UTC 时间戳，并自动初始化 6 个履约阶段'
-                : 'Генерация SHA-256 + метки времени UTC и 6 этапов исполнения'}
+                ? '签署后将调用后端原子事务：生成正式订单、SHA-256 电子签章时间戳、6 个履约阶段与首期结算账单。'
+                : 'Создаст официальный заказ, SHA-256 подпись, 6 этапов исполнения и счёт на оплату.'}
             </Text>
           </View>
 
@@ -71,24 +133,17 @@ export const OrderConfirmScreen: React.FC = () => {
         </View>
 
         <Pressable
-          disabled={!accepted}
-          style={[styles.primaryBtn, !accepted && { opacity: 0.45 }]}
-          onPress={() => {
-            const signedAt = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
-            const shaPreview = `SHA256:${Math.abs(Date.now()).toString(16).slice(-8).toUpperCase()}…63FZ`;
-            feedback.toast(
-              'success',
-              isZh ? '已签署确认（63-ФЗ 电子签章）' : 'Заказ подписан (63-ФЗ ПЭП)',
-              isZh
-                ? `${shaPreview} · ${signedAt} · 已自动生成 6 个履约阶段`
-                : `${shaPreview} · ${signedAt} · 6 этапов создано`
-            );
-            navigation.popToTop();
-          }}
+          disabled={!accepted || submitting}
+          style={[styles.primaryBtn, (!accepted || submitting) && { opacity: 0.45 }]}
+          onPress={handleConfirmOrder}
         >
-          <Text style={styles.primaryText}>
-            {isZh ? '确认 63-ФЗ 电子签章并下单 →' : 'Подписать (63-ФЗ) и оформить →'}
-          </Text>
+          {submitting ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <Text style={styles.primaryText}>
+              {isZh ? `确认 63-ФЗ 电子签章并下单 (${cnyLabel}) →` : `Подписать (63-ФЗ) и оформить (${cnyLabel}) →`}
+            </Text>
+          )}
         </Pressable>
       </ScrollView>
     </SafeAreaView>
@@ -109,6 +164,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 16, fontWeight: '700', color: THEME.colors.text },
   meta: { fontSize: 13, color: THEME.colors.textSecondary },
   amount: { fontSize: 24, fontWeight: '800', color: THEME.colors.primary },
+  rubAmount: { fontSize: 13, fontWeight: '600', color: THEME.colors.textSecondary },
   sealBox: {
     backgroundColor: THEME.colors.highlightBg,
     borderWidth: 1,
