@@ -1,4 +1,5 @@
 import { createAsyncThunk, createSlice, PayloadAction } from '@reduxjs/toolkit';
+import { localizeIncidentDescription } from '../../i18n/translations';
 import {
   CATALOG_SKUS,
   FX_RATES,
@@ -286,8 +287,8 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
           status: it.status === 'resolved' ? 'resolved' : it.status === 'in_progress' ? 'in_progress' : 'open',
           titleZh: incidentLabel(it.incident_type, true),
           titleRu: incidentLabel(it.incident_type, false),
-          descZh: it.description || '',
-          descRu: it.description || '',
+          descZh: localizeIncidentDescription(it.description || '', 'zh'),
+          descRu: localizeIncidentDescription(it.description || '', 'ru'),
           reporterZh: it.reporter_name || '平台协同方',
           reporterRu: it.reporter_name || 'Участник сделки',
           time: (it.created_at || '').slice(5, 16).replace('T', ' '),
@@ -644,8 +645,8 @@ const tradeSlice = createSlice({
           status: 'open',
           titleZh: titleMapZh[incidentType] || '跨境履约异常',
           titleRu: titleMapRu[incidentType] || 'Инцидент по заказу',
-          descZh: description,
-          descRu: description,
+          descZh: localizeIncidentDescription(description, 'zh'),
+          descRu: localizeIncidentDescription(description, 'ru'),
           reporterZh: '当前用户',
           reporterRu: 'Текущий пользователь',
           time: new Date().toISOString().slice(5, 16).replace('T', ' '),

@@ -156,3 +156,55 @@ export function localizeApiMessage(raw: string, lang: Lang): string {
   }
   return s || (isZh ? '操作失败，请稍后重试' : 'Ошибка выполнения запроса');
 }
+
+const INCIDENT_PHRASE_MAP: { match: RegExp; zh: string; ru: string }[] = [
+  {
+    match: /влагозащитная обмотка|паллеты\s*№?3|мапп забайкальск/i,
+    zh: '经后贝加尔斯克口岸通关前，需对 3 号托盘加做防潮缠膜加固。',
+    ru: 'Требуется дополнительная влагозащитная обмотка паллеты №3 перед переходом МАПП Забайкальск.',
+  },
+  {
+    match: /口岸查验异常待处理|инцидент на кпп/i,
+    zh: '口岸查验异常待处理',
+    ru: 'Инцидент на КПП ожидает обработки',
+  },
+  {
+    match: /口岸抽检滞留|задержка на таможне.*инвойс/i,
+    zh: '口岸抽检滞留，需补充装箱单与发票',
+    ru: 'Задержка на таможне, требуются инвойс и упаковочный лист',
+  },
+  {
+    match: /排队通关延误|очередь на кпп/i,
+    zh: '口岸排队通关延误约 48 小时',
+    ru: 'Очередь на КПП, задержка около 48 часов',
+  },
+  {
+    match: /托盘外箱受潮破损|повреждена упаковка паллеты/i,
+    zh: '3 号托盘外箱受潮破损，已现场拍照',
+    ru: 'Повреждена упаковка паллеты №3, фотофиксация приложена',
+  },
+];
+
+export function localizeIncidentDescription(raw: string, lang: Lang): string {
+  const s = (raw || '').trim();
+  if (!s) return lang === 'zh' ? '跨境履约异常待处理' : 'Инцидент по заказу ожидает обработки';
+  // Split out any appended [结论] line so we translate the base description cleanly
+  const lines = s.split('\n');
+  const mappedLines = lines.map((line) => {
+    const trimmed = line.trim();
+    const isConclusion = trimmed.startsWith('[结论]') || trimmed.startsWith('[Решение]');
+    const body = trimmed.replace(/^\[(结论|Решение)\]\s*/, '');
+    let translated = body;
+    for (const rule of INCIDENT_PHRASE_MAP) {
+      if (rule.match.test(body)) {
+        translated = lang === 'zh' ? rule.zh : rule.ru;
+        break;
+      }
+    }
+    if (isConclusion) {
+      return `${lang === 'zh' ? '[结论]' : '[Решение]'} ${translated}`;
+    }
+    return translated;
+  });
+  return mappedLines.join('\n');
+}
