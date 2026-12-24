@@ -50,14 +50,20 @@ export const MessagesScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
       const raw = await tradeApi.fetchNotifications();
       if (Array.isArray(raw)) {
         setNotifs(
-          raw.map((n: any) => ({
-            id: Number(n.id),
-            ntype: String(n.ntype || 'system'),
-            title: localizeNotificationText(String(n.title || ''), lang),
-            body: localizeNotificationText(String(n.body || ''), lang),
-            isRead: Boolean(n.is_read),
-            time: String(n.created_at || '').slice(5, 16).replace('T', ' '),
-          }))
+          raw.map((n: any) => {
+            const titleRaw = String(n.title || '');
+            const bodyRaw = String(n.body || '');
+            const orderMatch = `${titleRaw} ${bodyRaw}`.match(/(ORD-\d{4}-\d+|TR-\d{4}-\d+)/i);
+            return {
+              id: Number(n.id),
+              orderNo: n.order_number ? String(n.order_number) : orderMatch?.[1],
+              ntype: String(n.ntype || 'system'),
+              title: localizeNotificationText(titleRaw, lang),
+              body: localizeNotificationText(bodyRaw, lang),
+              isRead: Boolean(n.is_read),
+              time: String(n.created_at || '').slice(5, 16).replace('T', ' '),
+            };
+          })
         );
       }
     } catch {
@@ -115,8 +121,30 @@ export const MessagesScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
         tradeApi.markNotificationRead(n.id).catch(() => {});
       }
     }
+    const textAll = `${n.title} ${n.body}`.toLowerCase();
+    const isChaseOrDoc =
+      textAll.includes('催办') ||
+      textAll.includes('单证') ||
+      textAll.includes('запрос документов') ||
+      textAll.includes('документ');
+    if (isChaseOrDoc && RBAC.canAccessDocuments(role)) {
+      navigation.navigate('Documents', { orderNo: n.orderNo, openChecklist: true });
+      return;
+    }
     if (n.ntype === 'new_message' && canChat) {
-      navigation.navigate('ChatDetail');
+      const matchedThread = n.orderNo ? effectiveThreads.find((t) => t.orderNo === n.orderNo) : undefined;
+      navigation.navigate('ChatDetail', {
+        threadId: matchedThread?.id,
+        orderNo: n.orderNo,
+      });
+      return;
+    }
+    if (n.ntype === 'incident') {
+      navigation.navigate('Incidents', { orderNo: n.orderNo });
+      return;
+    }
+    if (n.orderNo) {
+      navigation.navigate('OrderDetail', { orderNo: n.orderNo });
     }
   };
 

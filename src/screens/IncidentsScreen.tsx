@@ -272,7 +272,7 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
                       {(it.type === 'documents' || it.type === 'customs_hold') && RBAC.canAccessDocuments(role) && (
                         <Pressable
                           style={styles.remedyBtn}
-                          onPress={() => navigation.navigate('Documents')}
+                          onPress={() => navigation.navigate('Documents', { orderNo: it.orderNo, openChecklist: true })}
                         >
                           <Text style={styles.remedyBtnText}>
                             ▤{' '}

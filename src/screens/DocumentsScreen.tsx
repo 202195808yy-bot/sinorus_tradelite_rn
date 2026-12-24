@@ -100,7 +100,7 @@ function ownerLabelForCode(code: string, zh: boolean): string {
   return zh ? '交易相关方' : 'Стороны сделки';
 }
 
-export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
+export const DocumentsScreen: React.FC<{ navigation: any; route?: any }> = ({ navigation, route }) => {
   const { lang, role, orders, documents, serverUrl, apiOnline, isSyncing, refreshLiveData, addSyncOp } = useApp();
   const isZh = lang === 'zh';
   const canUpload = RBAC.canUploadDocuments(role);
@@ -113,6 +113,18 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
 
   // -1 = All Orders in list; matrix & upload always bind to a concrete order index (>= 0)
   const [selectedOrderIdx, setSelectedOrderIdx] = useState<number>(-1);
+
+  useEffect(() => {
+    const paramOrderNo = route?.params?.orderNo;
+    if (!paramOrderNo || orders.length === 0) return;
+    const idx = orders.findIndex((o) => o.number === paramOrderNo);
+    if (idx >= 0) {
+      setSelectedOrderIdx(idx);
+      if (route?.params?.openChecklist) {
+        setTab('matrix');
+      }
+    }
+  }, [route?.params?.orderNo, route?.params?.openChecklist, orders]);
   const [docTypes, setDocTypes] = useState<DocTypeRow[]>(DEFAULT_DOC_TYPES);
   const [completeness, setCompleteness] = useState<CompletenessData | null>(null);
   const [localStatusOverride, setLocalStatusOverride] = useState<Record<string, 'verified' | 'rejected'>>({});
@@ -269,12 +281,22 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
           quote: res.translated
             ? isZh ? `俄文自动译文：${res.translated}` : `Перевод ZH: ${res.translated}`
             : undefined,
-          buttons: RBAC.canUseChat(role)
-            ? [
-                { text: isZh ? '留在当前页' : 'Закрыть', style: 'cancel' },
-                { text: isZh ? '查看消息 →' : 'Открыть чат →', style: 'primary', onPress: () => navigation.navigate('ChatDetail', { orderNo }) },
-              ]
-            : [{ text: isZh ? '知道了' : 'ОК', style: 'primary' }],
+          buttons: [
+            { text: isZh ? '留在当前页' : 'Закрыть', style: 'cancel' },
+            {
+              text: isZh ? '查看订单 →' : 'К заказу →',
+              onPress: () => navigation.navigate('OrderDetail', { orderNo }),
+            },
+            ...(RBAC.canUseChat(role)
+              ? [
+                  {
+                    text: isZh ? '查看消息 →' : 'Открыть чат →',
+                    style: 'primary' as const,
+                    onPress: () => navigation.navigate('ChatDetail', { orderNo }),
+                  },
+                ]
+              : []),
+          ],
         });
       } else {
         addSyncOp({
@@ -336,12 +358,22 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
           ? `已就订单 ${targetOrderNo} 缺失的单证向责任方发送双语消息与通知：`
           : `Ответственным по заказу ${targetOrderNo} направлено напоминание:`,
         quote: names.join(isZh ? '、' : ', '),
-        buttons: RBAC.canUseChat(role)
-          ? [
-              { text: isZh ? '知道了' : 'ОК', style: 'cancel' },
-              { text: isZh ? '查看消息 →' : 'Открыть чат →', style: 'primary', onPress: () => navigation.navigate('ChatDetail', { orderNo: targetOrderNo }) },
-            ]
-          : [{ text: isZh ? '知道了' : 'ОК', style: 'primary' }],
+        buttons: [
+          { text: isZh ? '知道了' : 'ОК', style: 'cancel' },
+          {
+            text: isZh ? '查看订单 →' : 'К заказу →',
+            onPress: () => navigation.navigate('OrderDetail', { orderNo: targetOrderNo }),
+          },
+          ...(RBAC.canUseChat(role)
+            ? [
+                {
+                  text: isZh ? '查看消息 →' : 'Открыть чат →',
+                  style: 'primary' as const,
+                  onPress: () => navigation.navigate('ChatDetail', { orderNo: targetOrderNo }),
+                },
+              ]
+            : []),
+        ],
       });
     } catch {
       feedback.toast('error', isZh ? '催办发送失败' : 'Ошибка отправки', isZh ? '请稍后重试' : 'Повторите позже');
