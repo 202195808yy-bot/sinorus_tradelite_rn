@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { View, Text, Pressable, ScrollView, StyleSheet, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
 import { getRoleLabel, localizeApiMessage } from '../i18n/translations';
@@ -21,24 +20,11 @@ interface QuickActionDef {
   bg: string;
 }
 
-interface ActionableTodo {
-  id: string;
-  category: Exclude<TodoCategory, 'all'>;
-  urgent: boolean;
-  priority: number; // lower = higher priority
-  badgeLabel: string;
-  badgeVariant: 'primary' | 'success' | 'warning' | 'error';
-  title: string;
-  meta: string;
-  targetRoute: string;
-  targetParams?: Record<string, any>;
-}
-
 function getQuickActionsForRole(role: UserRole, pendingSync: number): QuickActionDef[] {
   const offlineTile: QuickActionDef = {
     ic: '⇅',
-    zh: `离线(${pendingSync})`,
-    ru: `Офл.(${pendingSync})`,
+    zh: pendingSync > 0 ? `离线(${pendingSync})` : '离线同步',
+    ru: pendingSync > 0 ? `Офл.(${pendingSync})` : 'Офлайн',
     route: 'OfflineSync',
     bg: THEME.colors.errorBg,
   };
@@ -59,7 +45,7 @@ function getQuickActionsForRole(role: UserRole, pendingSync: number): QuickActio
       ];
     case 'R4_CUSTOMS':
       return [
-        { ic: '▤', zh: '报关核验', ru: 'Проверка док.', route: 'Documents', bg: THEME.colors.highlightBg },
+        { ic: '▤', zh: '报关核验', ru: 'Проверка', route: 'Documents', bg: THEME.colors.highlightBg },
         { ic: '⊞', zh: '口岸扫码', ru: 'Сканер КПП', route: 'Scanner', bg: THEME.colors.successBg },
         { ic: '⚠', zh: '查验异常', ru: 'Риски', route: 'Incidents', bg: THEME.colors.errorBg },
         offlineTile,
@@ -129,10 +115,10 @@ function formatEventTime(raw: string, isZh: boolean): string {
   if (Number.isNaN(d.getTime())) return s;
   const diffMin = Math.floor((Date.now() - d.getTime()) / 60000);
   if (diffMin >= 0 && diffMin < 1) return isZh ? '刚刚' : 'Только что';
-  if (diffMin >= 1 && diffMin < 60) return isZh ? `${diffMin} 分钟前` : `${diffMin} мин. назад`;
+  if (diffMin >= 1 && diffMin < 60) return isZh ? `${diffMin} 分钟前` : `${diffMin} мин.`;
   if (diffMin >= 60 && diffMin < 1440) {
     const h = Math.floor(diffMin / 60);
-    return isZh ? `${h} 小时前` : `${h} ч. назад`;
+    return isZh ? `${h} 小时前` : `${h} ч.`;
   }
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   const dd = String(d.getDate()).padStart(2, '0');
@@ -205,7 +191,6 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const pendingSync = syncQueue.filter((s) => s.status !== 'applied').length;
   const quickActions = useMemo(() => getQuickActionsForRole(role, pendingSync), [role, pendingSync]);
 
-  // Live KPI metrics
   const totalOrdersCny = useMemo(() => orders.reduce((sum, o) => sum + (o.amountCny || 0), 0), [orders]);
   const openIncidentsCount = useMemo(() => incidents.filter((i) => i.status !== 'resolved').length, [incidents]);
   const expiringDocsCount = useMemo(
@@ -219,7 +204,6 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
       .reduce((sum, p) => sum + (p.amountCny || 0), 0);
   }, [dashboard, payments]);
 
-  // Synthesize real actionable categorized to-dos from live Redux/Django state + custom todos
   const allTodos = useMemo(
     () =>
       buildCategorizedTodos({
@@ -252,38 +236,29 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     { k: 'all' as const, zh: '全部', ru: 'Все', count: activeTodos.length },
     {
       k: 'overdue' as const,
-      zh: '紧急/逾期',
+      zh: '紧急',
       ru: 'Срочно',
       count: activeTodos.filter((t) => t.urgent || t.category === 'overdue').length,
       alert: true,
     },
     { k: 'rfq' as const, zh: '询报价', ru: 'RFQ', count: activeTodos.filter((t) => t.category === 'rfq').length },
-    { k: 'order' as const, zh: '订单/物流', ru: 'Заказы', count: activeTodos.filter((t) => t.category === 'order').length },
-    { k: 'doc' as const, zh: '报关单证', ru: 'Документы', count: activeTodos.filter((t) => t.category === 'doc').length },
-    { k: 'finance' as const, zh: '跨境结算', ru: 'Оплаты', count: activeTodos.filter((t) => t.category === 'finance').length },
+    { k: 'order' as const, zh: '订单', ru: 'Заказы', count: activeTodos.filter((t) => t.category === 'order').length },
+    { k: 'doc' as const, zh: '单证', ru: 'Документы', count: activeTodos.filter((t) => t.category === 'doc').length },
+    { k: 'finance' as const, zh: '结算', ru: 'Оплаты', count: activeTodos.filter((t) => t.category === 'finance').length },
   ].filter((c) => c.k === 'all' || allowedCats.includes(c.k));
 
   const rawLiveEvents = dashboard?.recentEvents ?? [];
   const hasServerEvents = rawLiveEvents.length > 0;
   const liveEvents = useMemo(() => {
     if (hasServerEvents) return rawLiveEvents;
-    // Offline fallback timeline derived from local Redux state
     return [
       ...incidents.slice(0, 2).map((inc) => ({
         eventType: 'incident',
         orderNumber: inc.orderNo,
         titleZh: `登记履约异常：${inc.titleZh}`,
-        titleRu: `Зарегистрирован инцидент: ${inc.titleRu}`,
+        titleRu: `Инцидент: ${inc.titleRu}`,
         actorName: isZh ? inc.reporterZh : inc.reporterRu,
         timestamp: inc.time,
-      })),
-      ...payments.slice(0, 2).map((p) => ({
-        eventType: 'payment',
-        orderNumber: p.orderNo,
-        titleZh: `结算单 ${p.number}（${formatCompactCny(p.amountCny, true)}）`,
-        titleRu: `Счёт ${p.number} (${formatCompactCny(p.amountCny, false)})`,
-        actorName: isZh ? p.counterpartyZh : p.counterpartyRu,
-        timestamp: isZh ? '今日' : 'Сегодня',
       })),
       ...orders.slice(0, 2).map((o) => ({
         eventType: 'stage',
@@ -294,7 +269,7 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
         timestamp: o.eta,
       })),
     ];
-  }, [hasServerEvents, rawLiveEvents, incidents, payments, orders, isZh]);
+  }, [hasServerEvents, rawLiveEvents, incidents, orders, isZh]);
 
   const filteredEvents = useMemo(
     () => liveEvents.filter((ev) => feedFilter === 'all' || classifyFeedEvent(ev.eventType) === feedFilter),
@@ -303,121 +278,118 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
 
   const feedChips: { k: FeedCategory; zh: string; ru: string; count: number }[] = [
     { k: 'all', zh: '全部', ru: 'Все', count: liveEvents.length },
-    { k: 'stage', zh: '订单阶段', ru: 'Этапы', count: liveEvents.filter((e) => classifyFeedEvent(e.eventType) === 'stage').length },
-    { k: 'tracking', zh: '物流轨迹', ru: 'Логистика', count: liveEvents.filter((e) => classifyFeedEvent(e.eventType) === 'tracking').length },
-    { k: 'document', zh: '报关单证', ru: 'Документы', count: liveEvents.filter((e) => classifyFeedEvent(e.eventType) === 'document').length },
-    { k: 'payment', zh: '跨境结算', ru: 'Оплаты', count: liveEvents.filter((e) => classifyFeedEvent(e.eventType) === 'payment').length },
-    { k: 'other', zh: '异常/询价', ru: 'Риски/RFQ', count: liveEvents.filter((e) => classifyFeedEvent(e.eventType) === 'other').length },
+    { k: 'stage', zh: '阶段', ru: 'Этапы', count: liveEvents.filter((e) => classifyFeedEvent(e.eventType) === 'stage').length },
+    { k: 'tracking', zh: '物流', ru: 'Логистика', count: liveEvents.filter((e) => classifyFeedEvent(e.eventType) === 'tracking').length },
+    { k: 'document', zh: '单证', ru: 'Док.', count: liveEvents.filter((e) => classifyFeedEvent(e.eventType) === 'document').length },
+    { k: 'payment', zh: '结算', ru: 'Оплаты', count: liveEvents.filter((e) => classifyFeedEvent(e.eventType) === 'payment').length },
   ];
+
   const attentionCount = Math.max(activeTodos.length, (dashboard?.attentionRequired ?? 0) - completedTodoIds.length);
   const urgentCount = activeTodos.filter((t) => t.urgent || t.category === 'overdue').length;
-  const openRfqCount = dashboard?.openRequests ?? 1;
   const activeOrdersCount = dashboard?.activeOrders ?? orders.length;
   const riskTotal = expiringDocsCount + openIncidentsCount;
 
-  const markDone = (id: string) => {
-    toggleTodoDone(id);
-  };
-
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      <HeaderBar title={isZh ? '工作台 · SinoRus TradeLite' : 'Задачи · SinoRus TradeLite'} />
       <ScrollView
         contentContainerStyle={styles.body}
         refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={refreshLiveData} />}
       >
-        {/* User Greeting + Live Status */}
-        <View style={styles.greetingCard}>
-          <View style={styles.rowBetween}>
-            <View style={{ flex: 1, paddingRight: 8 }}>
-              <Text style={styles.greetingTitle} numberOfLines={1}>
-                {isZh ? `你好，${userDisplayName}` : `Добрый день, ${userDisplayName}`}
+        {/* 1. Airy Borderless Greeting Header */}
+        <View style={styles.heroHeader}>
+          <View style={{ flex: 1, paddingRight: 10 }}>
+            <Text style={styles.greetingTitle} numberOfLines={1}>
+              {isZh ? `你好，${userDisplayName}` : `Добрый день, ${userDisplayName}`}
+            </Text>
+            <Pressable style={styles.orgInline} onPress={() => navigation.navigate('MoreTab')}>
+              <Text style={styles.orgText} numberOfLines={1}>
+                {isZh ? companyNameCn : companyNameRu} · {getRoleLabel(role, lang)} ▾
               </Text>
-              <Pressable style={styles.orgInline} onPress={() => navigation.navigate('MoreTab')}>
-                <Text style={styles.orgText} numberOfLines={1}>
-                  🏢 {isZh ? companyNameCn : companyNameRu} · {getRoleLabel(role, lang)} ▾
-                </Text>
-              </Pressable>
-            </View>
-            <Pressable onPress={refreshLiveData}>
-              <StatusPill
-                label={apiOnline ? (isZh ? '● 在线' : '● Онлайн') : isZh ? '● 离线' : '● Офлайн'}
-                variant={apiOnline ? 'success' : 'warning'}
-              />
             </Pressable>
           </View>
+          <Pressable onPress={refreshLiveData}>
+            <StatusPill
+              label={apiOnline ? (isZh ? '● 在线' : '● Онлайн') : isZh ? '● 离线' : '● Офлайн'}
+              variant={apiOnline ? 'success' : 'warning'}
+            />
+          </Pressable>
         </View>
 
-        {/* Live CBR FX Ticker Bar (Commercial roles only) */}
-        {RBAC.canViewCommercial(role) && (
-          <Pressable style={styles.fxBar} onPress={() => navigation.navigate('FXCenter')}>
-            <Text style={styles.fxText} numberOfLines={1}>
-              💱 {fxRates.source}：{`1 CNY = ${fxRates.cnyToRub.toFixed(2)} ₽`} · {`1 USD = ${fxRates.usdToCny.toFixed(2)} ¥`}
-            </Text>
-            <Text style={styles.fxLink}>{isZh ? '换算 →' : 'Курсы →'}</Text>
-          </Pressable>
-        )}
-
-        {/* 4-Grid Live KPI Cards (Role-Scoped) */}
-        <View style={styles.kpiGrid}>
-          <Pressable
-            style={[styles.kpiCard, { borderColor: THEME.colors.highlightBorder }]}
-            onPress={() => {
-              setSectionTab('todo');
-              setTodoFilter(urgentCount > 0 ? 'overdue' : 'all');
-            }}
-          >
-            <Text style={[styles.kpiVal, { color: THEME.colors.primary }]}>{attentionCount}</Text>
-            <Text style={styles.kpiLabel}>{isZh ? '待处理事项' : 'Требуют внимания'}</Text>
-            <Text style={[styles.kpiSub, { color: urgentCount > 0 ? THEME.colors.error : THEME.colors.textSecondary }]}>
-              {isZh ? `${urgentCount} 紧急 · ${activeTodos.length} 待办` : `${urgentCount} срочно · ${activeTodos.length} задач`}
-            </Text>
-          </Pressable>
-
-          <Pressable style={styles.kpiCard} onPress={() => navigation.navigate('OrdersTab')}>
-            <Text style={[styles.kpiVal, { color: THEME.colors.success }]}>{activeOrdersCount}</Text>
-            <Text style={styles.kpiLabel}>{isZh ? '进行中订单' : 'Активные заказы'}</Text>
-            <Text style={styles.kpiSub}>
-              {RBAC.canViewCommercial(role)
-                ? isZh ? `总额 ${formatCompactCny(totalOrdersCny, true)}` : `Сумма ${formatCompactCny(totalOrdersCny, false)}`
-                : isZh ? '按角色权限脱敏金额' : 'Коммерч. данные скрыты'}
-            </Text>
-          </Pressable>
-
-          {RBAC.canAccessPayments(role) ? (
-            <Pressable style={[styles.kpiCard, { borderColor: '#FDE68A' }]} onPress={() => navigation.navigate('Payments')}>
-              <Text style={[styles.kpiVal, { color: THEME.colors.warning }]}>{formatCompactCny(pendingPayCny, isZh)}</Text>
-              <Text style={styles.kpiLabel}>{isZh ? '待结算金额' : 'К оплате'}</Text>
-              <Text style={[styles.kpiSub, { color: THEME.colors.warning }]}>
-                {formatCompactRub(pendingPayCny * fxRates.cnyToRub, isZh)}
+        {/* 2. Unified 2x2 Summary Card + Integrated FX Strip (replaces 5 separate boxes) */}
+        <View style={styles.summaryCard}>
+          <View style={styles.summaryRow}>
+            <Pressable
+              style={[styles.summaryCell, styles.cellRightBorder]}
+              onPress={() => {
+                setSectionTab('todo');
+                setTodoFilter(urgentCount > 0 ? 'overdue' : 'all');
+              }}
+            >
+              <Text style={[styles.kpiVal, { color: THEME.colors.primary }]}>{attentionCount}</Text>
+              <Text style={styles.kpiLabel}>{isZh ? '待办事项' : 'Задачи'}</Text>
+              <Text style={[styles.kpiSub, urgentCount > 0 && { color: THEME.colors.error }]}>
+                {urgentCount > 0
+                  ? isZh ? `${urgentCount} 项紧急` : `${urgentCount} срочно`
+                  : isZh ? '暂无逾期' : 'Без просрочек'}
               </Text>
             </Pressable>
-          ) : role === 'R4_CUSTOMS' ? (
-            <Pressable style={[styles.kpiCard, { borderColor: '#DDD6FE' }]} onPress={() => navigation.navigate('Documents')}>
-              <Text style={[styles.kpiVal, { color: THEME.colors.rail }]}>
-                {documents.filter((d) => d.status !== 'verified').length}
+
+            <Pressable style={styles.summaryCell} onPress={() => navigation.navigate('OrdersTab')}>
+              <Text style={[styles.kpiVal, { color: THEME.colors.success }]}>{activeOrdersCount}</Text>
+              <Text style={styles.kpiLabel}>{isZh ? '进行中订单' : 'Заказы'}</Text>
+              <Text style={styles.kpiSub}>
+                {RBAC.canViewCommercial(role)
+                  ? formatCompactCny(totalOrdersCny, isZh)
+                  : isZh ? '履约跟踪中' : 'В исполнении'}
               </Text>
-              <Text style={styles.kpiLabel}>{isZh ? '待核验单证' : 'Док. на проверке'}</Text>
-              <Text style={styles.kpiSub}>{isZh ? '点击进入报关验真' : 'Перейти к проверке R4'}</Text>
             </Pressable>
-          ) : (
-            <Pressable style={[styles.kpiCard, { borderColor: '#DDD6FE' }]} onPress={() => navigation.navigate('Tracking')}>
-              <Text style={[styles.kpiVal, { color: THEME.colors.rail }]}>{pendingSync}</Text>
-              <Text style={styles.kpiLabel}>{isZh ? '离线待同步' : 'Офлайн-очередь'}</Text>
-              <Text style={styles.kpiSub}>{isZh ? '发运/扫码作业队列' : 'Операции отгрузки'}</Text>
+          </View>
+
+          <View style={styles.summaryDivider} />
+
+          <View style={styles.summaryRow}>
+            {RBAC.canAccessPayments(role) ? (
+              <Pressable style={[styles.summaryCell, styles.cellRightBorder]} onPress={() => navigation.navigate('Payments')}>
+                <Text style={[styles.kpiVal, { color: THEME.colors.warning }]}>{formatCompactCny(pendingPayCny, isZh)}</Text>
+                <Text style={styles.kpiLabel}>{isZh ? '待结算金额' : 'К оплате'}</Text>
+                <Text style={styles.kpiSub}>{formatCompactRub(pendingPayCny * fxRates.cnyToRub, isZh)}</Text>
+              </Pressable>
+            ) : role === 'R4_CUSTOMS' ? (
+              <Pressable style={[styles.summaryCell, styles.cellRightBorder]} onPress={() => navigation.navigate('Documents')}>
+                <Text style={[styles.kpiVal, { color: THEME.colors.rail }]}>
+                  {documents.filter((d) => d.status !== 'verified').length}
+                </Text>
+                <Text style={styles.kpiLabel}>{isZh ? '待核验单证' : 'На проверке'}</Text>
+                <Text style={styles.kpiSub}>{isZh ? '报关清关核验' : 'Проверка R4'}</Text>
+              </Pressable>
+            ) : (
+              <Pressable style={[styles.summaryCell, styles.cellRightBorder]} onPress={() => navigation.navigate('OfflineSync')}>
+                <Text style={[styles.kpiVal, { color: THEME.colors.rail }]}>{pendingSync}</Text>
+                <Text style={styles.kpiLabel}>{isZh ? '离线待同步' : 'Офлайн-очередь'}</Text>
+                <Text style={styles.kpiSub}>{isZh ? '作业队列' : 'Операции'}</Text>
+              </Pressable>
+            )}
+
+            <Pressable style={styles.summaryCell} onPress={() => navigation.navigate('Incidents')}>
+              <Text style={[styles.kpiVal, { color: riskTotal > 0 ? THEME.colors.error : THEME.colors.text }]}>{riskTotal}</Text>
+              <Text style={styles.kpiLabel}>{isZh ? '预警与异常' : 'Риски'}</Text>
+              <Text style={styles.kpiSub}>
+                {isZh ? `${expiringDocsCount} 单证 · ${openIncidentsCount} 异常` : `${expiringDocsCount} док. · ${openIncidentsCount} инц.`}
+              </Text>
+            </Pressable>
+          </View>
+
+          {RBAC.canViewCommercial(role) && (
+            <Pressable style={styles.fxStrip} onPress={() => navigation.navigate('FXCenter')}>
+              <Text style={styles.fxText} numberOfLines={1}>
+                💱 {fxRates.source} · 1 CNY = {fxRates.cnyToRub.toFixed(2)} ₽
+              </Text>
+              <Text style={styles.fxLink}>{isZh ? '汇率换算 →' : 'Курсы →'}</Text>
             </Pressable>
           )}
-
-          <Pressable style={[styles.kpiCard, { borderColor: '#FECACA' }]} onPress={() => navigation.navigate('Incidents')}>
-            <Text style={[styles.kpiVal, { color: THEME.colors.error }]}>{riskTotal}</Text>
-            <Text style={styles.kpiLabel}>{isZh ? '临期/异常预警' : 'Риски и сроки'}</Text>
-            <Text style={[styles.kpiSub, { color: THEME.colors.error }]}>
-              {isZh ? `${expiringDocsCount} 单证 · ${openIncidentsCount} 异常` : `${expiringDocsCount} док. · ${openIncidentsCount} инц.`}
-            </Text>
-          </Pressable>
         </View>
 
-        {/* RBAC Role-Adapted Quick Actions */}
+        {/* 3. Airy Borderless 4-Icon Quick Actions */}
         <View style={styles.quickRow}>
           {quickActions.map((q) => (
             <Pressable key={q.route + q.zh} style={styles.quickTile} onPress={() => navigation.navigate(q.route)}>
@@ -431,197 +403,185 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
           ))}
         </View>
 
-        {/* Segmented Switch: Categorized To-Dos vs Live Activity Feed */}
-        <View style={styles.sectionSwitch}>
-          <Pressable
-            style={[styles.segBtn, sectionTab === 'todo' && styles.segBtnActive]}
-            onPress={() => setSectionTab('todo')}
-          >
-            <Text style={[styles.segText, sectionTab === 'todo' && styles.segTextActive]}>
-              📋 {isZh ? `分类待办 (${activeTodos.length})` : `Задачи (${activeTodos.length})`}
-            </Text>
-          </Pressable>
-          <Pressable
-            style={[styles.segBtn, sectionTab === 'feed' && styles.segBtnActive]}
-            onPress={() => setSectionTab('feed')}
-          >
-            <Text style={[styles.segText, sectionTab === 'feed' && styles.segTextActive]}>
-              ⚡ {isZh ? `实时动态 (${liveEvents.length})` : `События (${liveEvents.length})`}
-            </Text>
-          </Pressable>
-        </View>
-
-        {sectionTab === 'todo' ? (
-          <>
-            {/* 6 Category Filter Chips */}
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-              {todoChips.map((c) => {
-                const act = todoFilter === c.k;
-                const isRed = Boolean(c.alert && c.count > 0 && !act);
-                return (
-                  <Pressable
-                    key={c.k}
-                    style={[
-                      styles.chip,
-                      act && styles.chipActive,
-                      isRed && { backgroundColor: THEME.colors.errorBg, borderColor: '#FECACA' },
-                    ]}
-                    onPress={() => setTodoFilter(c.k)}
-                  >
-                    <Text
-                      style={[
-                        styles.chipText,
-                        act && styles.chipTextActive,
-                        isRed && { color: THEME.colors.error, fontWeight: '700' },
-                      ]}
-                    >
-                      {isZh ? `${c.zh} (${c.count})` : `${c.ru} (${c.count})`}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-
-            {/* Completed Restore Bar + Full Todo Center Link */}
-            <View style={styles.rowBetween}>
-              <Pressable onPress={() => navigation.navigate('Todos', { category: todoFilter, openCreate: true })}>
-                <Text style={styles.restoreLink}>+ {isZh ? '新建待办' : 'Новая задача'}</Text>
+        {/* 4. Focused To-Do / Live Feed Section */}
+        <View style={styles.sectionBlock}>
+          <View style={styles.sectionHeaderRow}>
+            <View style={styles.sectionSwitch}>
+              <Pressable
+                style={[styles.segBtn, sectionTab === 'todo' && styles.segBtnActive]}
+                onPress={() => setSectionTab('todo')}
+              >
+                <Text style={[styles.segText, sectionTab === 'todo' && styles.segTextActive]}>
+                  {isZh ? `待办 (${activeTodos.length})` : `Задачи (${activeTodos.length})`}
+                </Text>
               </Pressable>
-              <Pressable onPress={() => navigation.navigate('Todos', { category: todoFilter })}>
-                <Text style={styles.restoreLink}>
-                  {isZh ? `全部待办中心 (${activeTodos.length}) →` : `Все задачи (${activeTodos.length}) →`}
+              <Pressable
+                style={[styles.segBtn, sectionTab === 'feed' && styles.segBtnActive]}
+                onPress={() => setSectionTab('feed')}
+              >
+                <Text style={[styles.segText, sectionTab === 'feed' && styles.segTextActive]}>
+                  {isZh ? `动态 (${liveEvents.length})` : `События (${liveEvents.length})`}
                 </Text>
               </Pressable>
             </View>
 
-            {completedTodoIds.length > 0 && (
-              <View style={styles.doneBanner}>
-                <Text style={styles.doneBannerText}>
-                  {isZh ? `已标为完成：${completedTodoIds.length} 项（已持久化）` : `Выполнено: ${completedTodoIds.length}`}
-                </Text>
-                <Pressable onPress={restoreAllTodos}>
-                  <Text style={styles.restoreLink}>{isZh ? '全部恢复' : 'Восстановить'}</Text>
+            {sectionTab === 'todo' ? (
+              <Pressable
+                style={styles.miniActionBtn}
+                onPress={() => navigation.navigate('Todos', { category: todoFilter, openCreate: true })}
+              >
+                <Text style={styles.miniActionText}>+ {isZh ? '新建' : 'Новая'}</Text>
+              </Pressable>
+            ) : (
+              <Pressable style={styles.miniActionBtn} onPress={refreshLiveData}>
+                <Text style={styles.miniActionText}>↻ {isZh ? '刷新' : 'Обн.'}</Text>
+              </Pressable>
+            )}
+          </View>
+
+          {sectionTab === 'todo' ? (
+            <>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+                {todoChips.map((c) => {
+                  const act = todoFilter === c.k;
+                  const isRed = Boolean(c.alert && c.count > 0 && !act);
+                  return (
+                    <Pressable
+                      key={c.k}
+                      style={[
+                        styles.chip,
+                        act && styles.chipActive,
+                        isRed && { backgroundColor: THEME.colors.errorBg, borderColor: '#FECACA' },
+                      ]}
+                      onPress={() => setTodoFilter(c.k)}
+                    >
+                      <Text
+                        style={[
+                          styles.chipText,
+                          act && styles.chipTextActive,
+                          isRed && { color: THEME.colors.error, fontWeight: '700' },
+                        ]}
+                      >
+                        {isZh ? `${c.zh} ${c.count}` : `${c.ru} ${c.count}`}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+
+              {filteredTodos.length === 0 ? (
+                <View style={styles.emptyCard}>
+                  <Text style={styles.emptyText}>
+                    {isZh ? '🎉 当前分类待办已全部清空' : '🎉 Все задачи в этой категории выполнены'}
+                  </Text>
+                </View>
+              ) : (
+                <View style={{ gap: 10 }}>
+                  {filteredTodos.slice(0, 3).map((item) => (
+                    <Pressable
+                      key={item.id}
+                      style={[
+                        styles.taskCard,
+                        {
+                          borderLeftColor: item.urgent
+                            ? THEME.colors.error
+                            : item.category === 'finance'
+                            ? THEME.colors.warning
+                            : THEME.colors.primary,
+                        },
+                      ]}
+                      onPress={() => item.targetRoute && navigation.navigate(item.targetRoute, item.targetParams)}
+                    >
+                      <View style={styles.rowBetween}>
+                        <StatusPill label={item.badgeLabel} variant={item.badgeVariant} />
+                        <Pressable
+                          style={styles.doneChip}
+                          onPress={(e) => {
+                            e.stopPropagation();
+                            toggleTodoDone(item.id);
+                          }}
+                        >
+                          <Text style={styles.doneChipText}>✓ {isZh ? '已办' : 'Готово'}</Text>
+                        </Pressable>
+                      </View>
+                      <Text style={styles.taskTitle} numberOfLines={2}>{item.title}</Text>
+                      <Text style={styles.taskMeta} numberOfLines={1}>{item.meta}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              )}
+
+              <View style={styles.footerRow}>
+                {completedTodoIds.length > 0 ? (
+                  <Pressable onPress={restoreAllTodos}>
+                    <Text style={styles.subtleLink}>
+                      {isZh ? `恢复已办 (${completedTodoIds.length})` : `Вернуть (${completedTodoIds.length})`}
+                    </Text>
+                  </Pressable>
+                ) : (
+                  <View />
+                )}
+                <Pressable onPress={() => navigation.navigate('Todos', { category: todoFilter })}>
+                  <Text style={styles.viewAllLink}>
+                    {isZh ? `查看全部待办 (${activeTodos.length}) →` : `Все задачи (${activeTodos.length}) →`}
+                  </Text>
                 </Pressable>
               </View>
-            )}
-
-            {/* Actionable To-Do Cards (top 4 preview on workspace, full list in TodosScreen) */}
-            {filteredTodos.length === 0 ? (
-              <View style={styles.emptyCard}>
-                <Text style={styles.emptyText}>
-                  {isZh ? '🎉 当前分类待办已全部清零！' : '🎉 Все задачи в этой категории выполнены!'}
-                </Text>
-              </View>
-            ) : (
-              filteredTodos.slice(0, 4).map((item) => (
-                <View
-                  key={item.id}
-                  style={[
-                    styles.taskCard,
-                    {
-                      borderLeftWidth: 4,
-                      borderLeftColor: item.urgent
-                        ? THEME.colors.error
-                        : item.category === 'finance'
-                        ? THEME.colors.warning
-                        : THEME.colors.primary,
-                    },
-                  ]}
-                >
-                  <View style={styles.rowBetween}>
-                    <StatusPill label={item.badgeLabel} variant={item.badgeVariant} />
-                    <Pressable style={styles.doneChip} onPress={() => markDone(item.id)}>
-                      <Text style={styles.doneChipText}>✓ {isZh ? '已办' : 'Готово'}</Text>
-                    </Pressable>
-                  </View>
-                  <Text style={styles.taskTitle}>{item.title}</Text>
-                  <Text style={styles.taskMeta}>{item.meta}</Text>
-                  {item.targetRoute && (
-                    <View style={styles.cardFooter}>
-                      <Pressable
-                        style={styles.goBtn}
-                        onPress={() => navigation.navigate(item.targetRoute, item.targetParams)}
-                      >
-                        <Text style={styles.goBtnText}>{isZh ? '立即处理 →' : 'Перейти к задаче →'}</Text>
-                      </Pressable>
-                    </View>
-                  )}
-                </View>
-              ))
-            )}
-          </>
-        ) : (
-          <>
-            {/* Live Feed Source + Refresh Bar */}
-            <View style={styles.feedMetaBar}>
-              <Text style={styles.feedMetaText}>
-                {hasServerEvents
-                  ? isZh ? '● 实时同步自 Django 业务事件流' : '● Прямая лента событий Django API'
-                  : isZh ? '● 本地演示动态（连接后端后自动实时同步）' : '● Локальная демо-лента (офлайн)'}
-              </Text>
-              <Pressable onPress={refreshLiveData}>
-                <Text style={styles.restoreLink}>↻ {isZh ? '刷新' : 'Обновить'}</Text>
-              </Pressable>
-            </View>
-
-            {/* 6 Feed Category Chips */}
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-              {feedChips.map((c) => {
-                const act = feedFilter === c.k;
-                return (
-                  <Pressable key={c.k} style={[styles.chip, act && styles.chipActive]} onPress={() => setFeedFilter(c.k)}>
-                    <Text style={[styles.chipText, act && styles.chipTextActive]}>
-                      {isZh ? `${c.zh} (${c.count})` : `${c.ru} (${c.count})`}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-
-            {filteredEvents.length === 0 ? (
-              <View style={styles.emptyCard}>
-                <Text style={styles.emptyText}>
-                  {isZh ? '该分类暂无实时动态，下拉页面可刷新最新记录' : 'В этой категории пока нет событий.'}
-                </Text>
-              </View>
-            ) : (
-              <View style={styles.timelineWrap}>
-                {filteredEvents.map((ev, idx) => {
-                  const badge = badgeForEvent(ev.eventType, isZh);
-                  const nav = routeForEvent(ev.eventType, ev.orderNumber);
-                  const actor = ev.actorName ? localizeApiMessage(ev.actorName, lang) : '';
-                  const isLast = idx === filteredEvents.length - 1;
+            </>
+          ) : (
+            <>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+                {feedChips.map((c) => {
+                  const act = feedFilter === c.k;
                   return (
-                    <View key={`ev-${idx}-${ev.orderNumber}-${ev.timestamp}`} style={styles.timelineRow}>
-                      <View style={styles.railCol}>
-                        <View style={[styles.railDot, { backgroundColor: badge.color }]}>
-                          <Text style={styles.railIcon}>{badge.icon}</Text>
-                        </View>
-                        {!isLast && <View style={styles.railLine} />}
-                      </View>
+                    <Pressable key={c.k} style={[styles.chip, act && styles.chipActive]} onPress={() => setFeedFilter(c.k)}>
+                      <Text style={[styles.chipText, act && styles.chipTextActive]}>
+                        {isZh ? `${c.zh} ${c.count}` : `${c.ru} ${c.count}`}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+
+              {filteredEvents.length === 0 ? (
+                <View style={styles.emptyCard}>
+                  <Text style={styles.emptyText}>
+                    {isZh ? '该分类暂无实时动态' : 'В этой категории пока нет событий'}
+                  </Text>
+                </View>
+              ) : (
+                <View style={{ gap: 10 }}>
+                  {filteredEvents.slice(0, 6).map((ev, idx) => {
+                    const badge = badgeForEvent(ev.eventType, isZh);
+                    const nav = routeForEvent(ev.eventType, ev.orderNumber);
+                    const actor = ev.actorName ? localizeApiMessage(ev.actorName, lang) : '';
+                    return (
                       <Pressable
-                        style={styles.timelineCard}
+                        key={`ev-${idx}-${ev.orderNumber}-${ev.timestamp}`}
+                        style={styles.feedCard}
                         onPress={() => navigation.navigate(nav.route, nav.params)}
                       >
-                        <View style={styles.rowBetween}>
-                          <StatusPill label={badge.label} variant={badge.variant} />
-                          <Text style={styles.openText}>{formatEventTime(ev.timestamp, isZh)}</Text>
+                        <View style={[styles.feedIconDot, { backgroundColor: badge.color }]}>
+                          <Text style={styles.feedIconTxt}>{badge.icon}</Text>
                         </View>
-                        <Text style={styles.taskTitle}>{isZh ? ev.titleZh : ev.titleRu}</Text>
-                        <View style={styles.rowBetween}>
+                        <View style={{ flex: 1, gap: 3 }}>
+                          <View style={styles.rowBetween}>
+                            <Text style={[styles.feedBadgeTxt, { color: badge.color }]}>{badge.label}</Text>
+                            <Text style={styles.feedTime}>{formatEventTime(ev.timestamp, isZh)}</Text>
+                          </View>
+                          <Text style={styles.taskTitle} numberOfLines={2}>{isZh ? ev.titleZh : ev.titleRu}</Text>
                           <Text style={styles.taskMeta} numberOfLines={1}>
                             {[ev.orderNumber, actor].filter(Boolean).join(' · ')}
                           </Text>
-                          <Text style={styles.feedGoLink}>{isZh ? '详情 →' : 'Открыть →'}</Text>
                         </View>
                       </Pressable>
-                    </View>
-                  );
-                })}
-              </View>
-            )}
-          </>
-        )}
+                    );
+                  })}
+                </View>
+              )}
+            </>
+          )}
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -629,72 +589,70 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: THEME.colors.background },
-  body: { padding: 16, gap: 12, paddingBottom: 28 },
-  greetingCard: {
+  body: { paddingHorizontal: 18, paddingTop: 14, paddingBottom: 32, gap: 18 },
+
+  heroHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  greetingTitle: { fontSize: 21, fontWeight: '800', color: THEME.colors.text, letterSpacing: -0.3 },
+  orgInline: { marginTop: 4 },
+  orgText: { fontSize: 13, fontWeight: '600', color: THEME.colors.textSecondary },
+
+  summaryCard: {
     backgroundColor: THEME.colors.surface,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: THEME.colors.border,
-    borderRadius: 13,
-    padding: 12,
+    overflow: 'hidden',
   },
-  greetingTitle: { fontSize: 16, fontWeight: '800', color: THEME.colors.text },
-  orgInline: { marginTop: 4 },
-  orgText: { fontSize: 12, fontWeight: '700', color: THEME.colors.primary },
-  fxBar: {
-    backgroundColor: THEME.colors.highlightBg,
-    borderWidth: 1,
-    borderColor: THEME.colors.highlightBorder,
-    borderRadius: 11,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+  summaryRow: { flexDirection: 'row' },
+  summaryCell: { flex: 1, paddingVertical: 15, paddingHorizontal: 16, gap: 3 },
+  cellRightBorder: { borderRightWidth: 1, borderRightColor: THEME.colors.divider },
+  summaryDivider: { height: 1, backgroundColor: THEME.colors.divider },
+  kpiVal: { fontSize: 22, fontWeight: '800', letterSpacing: -0.4 },
+  kpiLabel: { fontSize: 12.5, fontWeight: '700', color: THEME.colors.text, marginTop: 2 },
+  kpiSub: { fontSize: 11.5, color: THEME.colors.textSecondary },
+  fxStrip: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    gap: 8,
-  },
-  fxText: { flex: 1, fontSize: 12, fontWeight: '700', color: THEME.colors.primary },
-  fxLink: { fontSize: 12, fontWeight: '800', color: THEME.colors.primary },
-  kpiGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  kpiCard: {
-    width: '48%',
-    backgroundColor: THEME.colors.surface,
-    borderWidth: 1,
-    borderColor: THEME.colors.border,
-    borderRadius: 13,
-    padding: 12,
-    gap: 2,
-  },
-  kpiVal: { fontSize: 20, fontWeight: '800' },
-  kpiLabel: { fontSize: 12, fontWeight: '700', color: THEME.colors.text },
-  kpiSub: { fontSize: 10.5, color: THEME.colors.textSecondary },
-  quickRow: { flexDirection: 'row', gap: 8 },
-  quickTile: {
-    flex: 1,
-    backgroundColor: THEME.colors.surface,
-    borderWidth: 1,
-    borderColor: THEME.colors.border,
-    borderRadius: 12,
+    backgroundColor: THEME.colors.highlightBg,
+    paddingHorizontal: 16,
     paddingVertical: 10,
-    alignItems: 'center',
-    gap: 5,
+    borderTopWidth: 1,
+    borderTopColor: THEME.colors.highlightBorder,
   },
-  quickIconBox: { width: 34, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
-  quickIcon: { fontSize: 15, fontWeight: '800', color: THEME.colors.text },
-  quickLabel: { fontSize: 11, fontWeight: '700', color: THEME.colors.text },
+  fxText: { fontSize: 12, fontWeight: '700', color: THEME.colors.primary, flex: 1 },
+  fxLink: { fontSize: 12, fontWeight: '800', color: THEME.colors.primary },
+
+  quickRow: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 4 },
+  quickTile: { flex: 1, alignItems: 'center', gap: 7 },
+  quickIconBox: { width: 48, height: 48, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  quickIcon: { fontSize: 20, fontWeight: '800', color: THEME.colors.text },
+  quickLabel: { fontSize: 12, fontWeight: '700', color: THEME.colors.text },
+
+  sectionBlock: { gap: 12 },
+  sectionHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 },
   sectionSwitch: {
     flexDirection: 'row',
     backgroundColor: THEME.colors.surface,
     borderWidth: 1,
     borderColor: THEME.colors.border,
-    borderRadius: 11,
+    borderRadius: 10,
     padding: 3,
-    gap: 4,
+    gap: 2,
   },
-  segBtn: { flex: 1, paddingVertical: 8, borderRadius: 8, alignItems: 'center' },
+  segBtn: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 7 },
   segBtnActive: { backgroundColor: THEME.colors.primary },
   segText: { fontSize: 12.5, fontWeight: '700', color: THEME.colors.textSecondary },
   segTextActive: { color: '#FFFFFF' },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  miniActionBtn: {
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 9,
+    backgroundColor: THEME.colors.highlightBg,
+  },
+  miniActionText: { fontSize: 12, fontWeight: '800', color: THEME.colors.primary },
+
+  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   chipRow: { gap: 8 },
   chip: {
     paddingHorizontal: 12,
@@ -707,33 +665,25 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: THEME.colors.primary, borderColor: THEME.colors.primary },
   chipText: { fontSize: 12, fontWeight: '600', color: THEME.colors.textSecondary },
   chipTextActive: { color: '#FFFFFF' },
-  doneBanner: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: THEME.colors.successBg,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  doneBannerText: { fontSize: 12, fontWeight: '600', color: THEME.colors.success },
-  restoreLink: { fontSize: 12, fontWeight: '800', color: THEME.colors.primary },
+
   emptyCard: {
     backgroundColor: THEME.colors.surface,
     borderWidth: 1,
     borderColor: THEME.colors.border,
-    borderRadius: 13,
-    padding: 18,
+    borderRadius: 14,
+    padding: 22,
     alignItems: 'center',
   },
-  emptyText: { fontSize: 12.5, color: THEME.colors.textSecondary, textAlign: 'center' },
+  emptyText: { fontSize: 13, color: THEME.colors.textSecondary },
+
   taskCard: {
     backgroundColor: THEME.colors.surface,
     borderWidth: 1,
     borderColor: THEME.colors.border,
-    borderRadius: 13,
-    padding: 13,
-    gap: 6,
+    borderLeftWidth: 4,
+    borderRadius: 14,
+    padding: 14,
+    gap: 7,
   },
   doneChip: {
     paddingHorizontal: 10,
@@ -744,51 +694,25 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.border,
   },
   doneChipText: { fontSize: 11, fontWeight: '700', color: THEME.colors.textSecondary },
-  openText: { fontSize: 11.5, fontWeight: '700', color: THEME.colors.textSecondary },
-  taskTitle: { fontSize: 14, fontWeight: '700', color: THEME.colors.text },
-  taskMeta: { fontSize: 11.5, color: THEME.colors.textSecondary },
-  cardFooter: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 2 },
-  goBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: THEME.colors.highlightBg,
-  },
-  goBtnText: { fontSize: 12, fontWeight: '800', color: THEME.colors.primary },
-  feedMetaBar: {
+  taskTitle: { fontSize: 14, fontWeight: '700', color: THEME.colors.text, lineHeight: 20 },
+  taskMeta: { fontSize: 12, color: THEME.colors.textSecondary },
+
+  footerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: 2 },
+  subtleLink: { fontSize: 12, fontWeight: '600', color: THEME.colors.textSecondary },
+  viewAllLink: { fontSize: 13, fontWeight: '800', color: THEME.colors.primary },
+
+  feedCard: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    gap: 12,
+    alignItems: 'flex-start',
     backgroundColor: THEME.colors.surface,
     borderWidth: 1,
     borderColor: THEME.colors.border,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    borderRadius: 14,
+    padding: 13,
   },
-  feedMetaText: { fontSize: 11.5, fontWeight: '600', color: THEME.colors.success, flex: 1 },
-  timelineWrap: { gap: 2 },
-  timelineRow: { flexDirection: 'row', gap: 10, alignItems: 'stretch' },
-  railCol: { width: 26, alignItems: 'center' },
-  railDot: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 6,
-  },
-  railIcon: { fontSize: 11 },
-  railLine: { width: 2, flex: 1, backgroundColor: THEME.colors.border, marginVertical: 3 },
-  timelineCard: {
-    flex: 1,
-    backgroundColor: THEME.colors.surface,
-    borderWidth: 1,
-    borderColor: THEME.colors.border,
-    borderRadius: 12,
-    padding: 12,
-    gap: 5,
-    marginBottom: 10,
-  },
-  feedGoLink: { fontSize: 11.5, fontWeight: '700', color: THEME.colors.primary },
+  feedIconDot: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginTop: 2 },
+  feedIconTxt: { fontSize: 14 },
+  feedBadgeTxt: { fontSize: 11.5, fontWeight: '800' },
+  feedTime: { fontSize: 11, color: THEME.colors.textMuted },
 });
