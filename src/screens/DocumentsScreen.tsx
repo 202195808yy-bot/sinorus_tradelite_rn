@@ -9,7 +9,10 @@ import {
   Alert,
   RefreshControl,
   ActivityIndicator,
+  Image,
+  Linking,
 } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AccessDeniedCard } from '../components/AccessDeniedCard';
 import { HeaderBar } from '../components/HeaderBar';
@@ -65,19 +68,20 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
 
   const [tab, setTab] = useState<'list' | 'matrix' | 'upload'>('list');
   const [filter, setFilter] = useState<'all' | 'verified' | 'pending' | 'expiring' | 'missing'>('all');
-  const [selectedOrderIdx, setSelectedOrderIdx] = useState(0);
+  // -1 means "All Orders" in list tab; matrix/upload default to orders[0]
+  const [selectedOrderIdx, setSelectedOrderIdx] = useState<number>(-1);
   const [docTypes, setDocTypes] = useState<DocTypeRow[]>(DEFAULT_DOC_TYPES);
   const [completeness, setCompleteness] = useState<CompletenessData | null>(null);
   const [localStatusOverride, setLocalStatusOverride] = useState<Record<string, 'verified' | 'rejected'>>({});
   const [busyDocId, setBusyDocId] = useState<string | null>(null);
 
-  // Upload form state
+  // Upload form state (real photo capture/gallery OR fallback URL)
   const [uploadDocTypeId, setUploadDocTypeId] = useState<number>(1);
-  const [fileUrlInput, setFileUrlInput] = useState('https://files.tradelite.local/docs/signed_doc_2026.pdf');
+  const [pickedPhoto, setPickedPhoto] = useState<{ uri: string; name: string; mimeType: string } | null>(null);
   const [expiresAtInput, setExpiresAtInput] = useState('2027-06-30');
   const [uploading, setUploading] = useState(false);
 
-  const activeOrder = orders[selectedOrderIdx] || orders[0];
+  const activeOrder = selectedOrderIdx >= 0 ? orders[selectedOrderIdx] : orders[0];
   const numericOrderId = activeOrder && !Number.isNaN(Number(activeOrder.id)) ? Number(activeOrder.id) : undefined;
 
   const loadBackendDocMeta = useCallback(async () => {
@@ -106,11 +110,13 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
 
   const effectiveDocs = useMemo(
     () =>
-      documents.map((d) => ({
-        ...d,
-        status: (localStatusOverride[d.id] || d.status) as string,
-      })),
-    [documents, localStatusOverride]
+      documents
+        .filter((d) => selectedOrderIdx < 0 || !activeOrder || d.orderNo === activeOrder.number)
+        .map((d) => ({
+          ...d,
+          status: (localStatusOverride[d.id] || d.status) as string,
+        })),
+    [documents, selectedOrderIdx, activeOrder, localStatusOverride]
   );
 
   const filteredDocs = useMemo(
@@ -144,6 +150,40 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
     if (st === 'expiring') return { label: isZh ? '临期预警' : 'Истекает', variant: 'warning' };
     if (st === 'rejected') return { label: isZh ? '已退回' : 'Отклонён', variant: 'error' };
     return { label: isZh ? '缺失必传' : 'Отсутствует', variant: 'error' };
+  };
+
+  const handlePickFromCamera = async () => {
+    const perm = await ImagePicker.requestCameraPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert(
+        isZh ? '需要相机权限' : 'Требуется доступ к камере',
+        isZh ? '请在手机系统设置中允许访问相机以拍摄报关单证。' : 'Разрешите доступ к камере в настройках телефона.'
+      );
+      return;
+    }
+    const res = await ImagePicker.launchCameraAsync({ quality: 0.8 });
+    if (!res.canceled && res.assets?.[0]) {
+      const a = res.assets[0];
+      const name = a.fileName || `doc_${Date.now()}.jpg`;
+      setPickedPhoto({ uri: a.uri, name, mimeType: a.mimeType || 'image/jpeg' });
+    }
+  };
+
+  const handlePickFromGallery = async () => {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert(
+        isZh ? '需要相册权限' : 'Требуется доступ к галерее',
+        isZh ? '请允许访问手机相册以选择单证照片。' : 'Разрешите доступ к галерее в настройках телефона.'
+      );
+      return;
+    }
+    const res = await ImagePicker.launchImageLibraryAsync({ quality: 0.85 });
+    if (!res.canceled && res.assets?.[0]) {
+      const a = res.assets[0];
+      const name = a.fileName || `doc_${Date.now()}.jpg`;
+      setPickedPhoto({ uri: a.uri, name, mimeType: a.mimeType || 'image/jpeg' });
+    }
   };
 
   const handleVerify = async (docId: string, title: string) => {
@@ -189,11 +229,10 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
   };
 
   const handleUploadSubmit = async () => {
-    const cleanUrl = fileUrlInput.trim();
-    if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) {
+    if (!pickedPhoto) {
       Alert.alert(
-        isZh ? '请提供有效单证链接' : 'Укажите корректную ссылку',
-        isZh ? '请输入以 https:// 开头的单证文件地址。' : 'URL файла должен начинаться с https://'
+        isZh ? '请先拍摄或选择单证照片' : 'Выберите фото документа',
+        isZh ? '点击上方「📷 拍照」或「🖼 从相册选择」后再提交上传。' : 'Сделайте фото или выберите файл из галереи.'
       );
       return;
     }
@@ -203,18 +242,20 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
     setUploading(true);
     try {
       if (apiOnline) {
-        await tradeApi.uploadDocument({
+        await tradeApi.uploadDocumentFile({
           order: numericOrderId,
           doc_type: chosenType.id,
-          file_url: cleanUrl,
+          uri: pickedPhoto.uri,
+          name: pickedPhoto.name,
+          mimeType: pickedPhoto.mimeType,
           expires_at: expiresAtInput.trim() || undefined,
-          size_kb: 320,
         });
         await Promise.all([refreshLiveData(), loadBackendDocMeta()]);
+        setPickedPhoto(null);
         Alert.alert(
           isZh ? '单证上传成功' : 'Документ загружен',
           isZh
-            ? `已上传「${chosenType.name_cn}」并自动生成 SHA-256 校验值，等待 R4 报关代理核验。`
+            ? `已上传「${chosenType.name_cn}」并由服务端自动计算 SHA-256 验签，等待 R4 报关代理核验。`
             : `«${chosenType.name_ru}» загружен (SHA-256) и отправлен на проверку R4.`
         );
         setTab('list');
@@ -228,6 +269,7 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
           titleZh: `离线上传单证：${chosenType.name_cn}`,
           titleRu: `Офлайн-загрузка: ${chosenType.name_ru}`,
         });
+        setPickedPhoto(null);
         Alert.alert(
           isZh ? '已加入离线同步队列' : 'Добавлено в офлайн-очередь',
           isZh ? '联网后将自动上传至 Django 单证库。' : 'Будет отправлено на сервер при восстановлении сети.'
@@ -235,14 +277,26 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
         setTab('list');
       }
     } catch (err: any) {
-      const msg = err?.response?.data?.detail || (isZh ? '上传失败，请检查角色权限或文件参数' : 'Ошибка загрузки');
+      const msg = err?.response?.data?.detail || (isZh ? '上传失败，请检查角色权限或网络状态' : 'Ошибка загрузки');
       Alert.alert(isZh ? '上传未通过' : 'Ошибка загрузки', localizeApiMessage(String(msg), lang));
     } finally {
       setUploading(false);
     }
   };
 
-  // Fallback completeness calculation when offline
+  const handlePreview = (url?: string, filename?: string, hash?: string) => {
+    if (url && /^https?:\/\//i.test(url)) {
+      Linking.openURL(url).catch(() => {
+        Alert.alert(isZh ? '单证文件信息' : 'Файл документа', `${filename || url}\nSHA-256: ${hash ? hash.slice(0, 16) + '…' : '✓'}`);
+      });
+    } else {
+      Alert.alert(
+        isZh ? '单证校验信息' : 'Информация о документе',
+        `${filename || 'document.pdf'}\nSHA-256: ${hash ? hash.slice(0, 20) + '…' : '✓'}`
+      );
+    }
+  };
+
   const compPct = completeness
     ? completeness.completion_pct
     : effectiveDocs.length > 0
@@ -262,7 +316,7 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
         {[
           { k: 'list', zh: `单证列表 (${effectiveDocs.length})`, ru: `Список (${effectiveDocs.length})`, show: true },
           { k: 'matrix', zh: '齐套性矩阵', ru: 'Комплектность', show: true },
-          { k: 'upload', zh: '📷 上传单证', ru: '📷 Загрузка', show: canUpload },
+          { k: 'upload', zh: '📷 拍照上传', ru: '📷 Загрузка', show: canUpload },
         ]
           .filter((tb) => tb.show)
           .map((tb) => {
@@ -299,6 +353,14 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
         {/* Order Selector Strip */}
         {orders.length > 0 && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+            <Pressable
+              style={[styles.orderChip, selectedOrderIdx === -1 && styles.orderChipActive]}
+              onPress={() => setSelectedOrderIdx(-1)}
+            >
+              <Text style={[styles.orderChipText, selectedOrderIdx === -1 && { color: THEME.colors.primary, fontWeight: '800' }]}>
+                {isZh ? '全部订单' : 'Все заказы'}
+              </Text>
+            </Pressable>
             {orders.slice(0, 6).map((o, idx) => {
               const act = idx === selectedOrderIdx;
               return (
@@ -356,8 +418,18 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                       {d.orderNo} ·{' '}
                       {d.status === 'missing'
                         ? isZh ? '清关必传单证尚未上传' : 'Обязательный документ ещё не загружен'
-                        : `${d.filename} · ${d.sizeKb} KB · SHA-256 ✓`}
+                        : `${d.filename} · ${d.sizeKb} KB · SHA-256 ${d.fileHash ? d.fileHash.slice(0, 8) : '✓'}`}
                     </Text>
+                    {Boolean(d.expiresAt || d.verifiedByName) && (
+                      <Text style={styles.ownerText}>
+                        {[
+                          d.expiresAt ? (isZh ? `有效期至 ${d.expiresAt}` : `До ${d.expiresAt}`) : '',
+                          d.verifiedByName ? (isZh ? `核验人：${d.verifiedByName}` : `Проверил: ${d.verifiedByName}`) : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </Text>
+                    )}
                     <View style={styles.rowBetween}>
                       <Text style={styles.ownerText}>{isZh ? `责任方：${d.ownerZh}` : `Ответств.: ${d.ownerRu}`}</Text>
                       <View style={{ flexDirection: 'row', gap: 6 }}>
@@ -385,7 +457,7 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                                 </Pressable>
                               </>
                             )}
-                            {d.status === 'missing' && roleCanUploadThis && (
+                            {d.status === 'missing' && roleCanUploadThis ? (
                               <Pressable
                                 style={styles.smallBtn}
                                 onPress={() => {
@@ -396,7 +468,14 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                               >
                                 <Text style={styles.smallBtnText}>{isZh ? '去上传 →' : 'Загрузить →'}</Text>
                               </Pressable>
-                            )}
+                            ) : d.status !== 'missing' ? (
+                              <Pressable
+                                style={styles.smallBtn}
+                                onPress={() => handlePreview(d.downloadUrl, d.filename, d.fileHash)}
+                              >
+                                <Text style={styles.smallBtnText}>{isZh ? '预览' : 'Открыть'}</Text>
+                              </Pressable>
+                            ) : null}
                           </>
                         )}
                       </View>
@@ -489,11 +568,17 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
           </>
         )}
 
-        {/* TAB 3: UPLOAD FORM (STRICTLY PER-ROLE DOC TYPES) */}
+        {/* TAB 3: REAL CAMERA / GALLERY MULTIPART UPLOAD */}
         {tab === 'upload' && canUpload && (
           <View style={styles.card}>
             <Text style={styles.progressTitle}>
-              {isZh ? '选择本角色可上传的单证类型' : 'Выберите тип документа (по вашей роли)'}
+              {isZh
+                ? `目标订单：${activeOrder?.number || 'TR-2026-0418'}`
+                : `Заказ: ${activeOrder?.number || 'TR-2026-0418'}`}
+            </Text>
+
+            <Text style={styles.fieldLabel}>
+              {isZh ? '1. 选择本角色可上传的单证类型' : '1. Тип документа (по вашей роли)'}
             </Text>
             <View style={styles.typeWrap}>
               {allowedUploadTypes.map((dt) => {
@@ -512,17 +597,34 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
               })}
             </View>
 
-            <Text style={styles.fieldLabel}>{isZh ? '单证文件地址 (HTTPS · 自动计算 SHA-256)' : 'URL документа (HTTPS · SHA-256)'}</Text>
-            <TextInput
-              style={styles.input}
-              value={fileUrlInput}
-              onChangeText={setFileUrlInput}
-              autoCapitalize="none"
-              placeholder="https://..."
-              placeholderTextColor={THEME.colors.textMuted}
-            />
+            <Text style={styles.fieldLabel}>
+              {isZh ? '2. 拍摄或选取单证扫描件' : '2. Сфотографируйте или выберите скан'}
+            </Text>
+            <View style={styles.pickRow}>
+              <Pressable style={styles.pickBtn} onPress={handlePickFromCamera}>
+                <Text style={styles.pickBtnText}>📷 {isZh ? '相机拍照' : 'Камера'}</Text>
+              </Pressable>
+              <Pressable style={styles.pickBtn} onPress={handlePickFromGallery}>
+                <Text style={styles.pickBtnText}>🖼 {isZh ? '手机相册' : 'Галерея'}</Text>
+              </Pressable>
+            </View>
 
-            <Text style={styles.fieldLabel}>{isZh ? '有效期截止日期（选填，YYYY-MM-DD）' : 'Срок действия (необяз., ГГГГ-ММ-ДД)'}</Text>
+            {pickedPhoto && (
+              <View style={styles.previewBox}>
+                <Image source={{ uri: pickedPhoto.uri }} style={styles.previewImg} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.docTitle} numberOfLines={1}>{pickedPhoto.name}</Text>
+                  <Text style={styles.ownerText}>{isZh ? '已就绪 · 上传时后端自动计算 SHA-256' : 'Готово · SHA-256 на сервере'}</Text>
+                </View>
+                <Pressable onPress={() => setPickedPhoto(null)}>
+                  <Text style={{ color: THEME.colors.error, fontWeight: '800', fontSize: 13 }}>✕</Text>
+                </Pressable>
+              </View>
+            )}
+
+            <Text style={styles.fieldLabel}>
+              {isZh ? '3. 有效期截止日期（选填，YYYY-MM-DD）' : '3. Срок действия (необяз., ГГГГ-ММ-ДД)'}
+            </Text>
             <TextInput
               style={styles.input}
               value={expiresAtInput}
@@ -531,12 +633,16 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
               placeholderTextColor={THEME.colors.textMuted}
             />
 
-            <Pressable style={styles.primaryBtn} onPress={handleUploadSubmit} disabled={uploading}>
+            <Pressable
+              style={[styles.primaryBtn, (!pickedPhoto || uploading) && { opacity: 0.6 }]}
+              onPress={handleUploadSubmit}
+              disabled={uploading}
+            >
               {uploading ? (
                 <ActivityIndicator color="#FFFFFF" />
               ) : (
                 <Text style={styles.primaryBtnText}>
-                  {isZh ? '📷 提交单证至后端并生成 SHA-256 验签' : '📷 Отправить документ (SHA-256)'}
+                  {isZh ? '⬆ 上传单证并生成 SHA-256 验签' : '⬆ Загрузить документ (SHA-256)'}
                 </Text>
               )}
             </Pressable>
@@ -587,6 +693,29 @@ const styles = StyleSheet.create({
   typeChipText: { fontSize: 12, fontWeight: '600', color: THEME.colors.textSecondary },
   typeChipTextActive: { color: '#FFFFFF', fontWeight: '700' },
   fieldLabel: { fontSize: 12, fontWeight: '700', color: THEME.colors.text, marginTop: 4 },
+  pickRow: { flexDirection: 'row', gap: 10 },
+  pickBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 10,
+    backgroundColor: THEME.colors.highlightBg,
+    borderWidth: 1,
+    borderColor: THEME.colors.highlightBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pickBtnText: { fontSize: 13, fontWeight: '800', color: THEME.colors.primary },
+  previewBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: THEME.colors.background,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 10,
+    padding: 8,
+  },
+  previewImg: { width: 52, height: 52, borderRadius: 8, backgroundColor: THEME.colors.border },
   input: {
     minHeight: 42,
     backgroundColor: THEME.colors.background,

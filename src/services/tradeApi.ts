@@ -261,6 +261,30 @@ export const tradeApi = {
     return res.data;
   },
 
+  async uploadDocumentFile(payload: {
+    order?: number;
+    doc_type: number;
+    uri: string;
+    name: string;
+    mimeType: string;
+    expires_at?: string;
+  }) {
+    const form = new FormData();
+    if (payload.order) form.append('order', String(payload.order));
+    form.append('doc_type', String(payload.doc_type));
+    if (payload.expires_at) form.append('expires_at', payload.expires_at);
+    form.append('file', {
+      uri: payload.uri,
+      name: payload.name,
+      type: payload.mimeType,
+    } as any);
+    const res = await apiClient.post('/documents/upload/', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 25000,
+    });
+    return res.data;
+  },
+
   async fetchPayments() {
     const res = await apiClient.get('/payments/');
     return Array.isArray(res.data) ? res.data : res.data?.results || [];

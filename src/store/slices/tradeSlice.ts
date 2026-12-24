@@ -281,26 +281,38 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
 
   const mappedDocs: DocumentItem[] | null =
     Array.isArray(rawDocs) && rawDocs.length > 0
-      ? rawDocs.map((d: any, idx: number) => ({
-          id: String(d.id ?? idx),
-          orderNo: d.order_number || 'TR-2026-0418',
-          code: d.type_code || 'DOC',
-          titleZh: d.type_name_cn || d.type_code || '报关单证',
-          titleRu: d.type_name_ru || d.type_code || 'Документ',
-          filename: d.filename || `doc_${idx + 1}.pdf`,
-          sizeKb: Number(d.size_kb || 256),
-          status:
-            d.status === 'verified'
+      ? rawDocs.map((d: any, idx: number) => {
+          const rawStatus = String(d.status || '').toLowerCase();
+          const status: DocumentItem['status'] =
+            rawStatus === 'verified'
               ? 'verified'
-              : d.status === 'missing'
+              : rawStatus === 'rejected'
+              ? 'rejected'
+              : rawStatus === 'missing'
               ? 'missing'
-              : d.status === 'expiring'
+              : d.is_expiring_soon || d.is_expired || rawStatus === 'expiring'
               ? 'expiring'
-              : 'pending',
-          ownerZh: '相关协同方',
-          ownerRu: 'Сторона сделки',
-          required: true,
-        }))
+              : 'pending';
+          const urlStr = String(d.download_url || d.file_url || '');
+          const derivedName = urlStr ? urlStr.split('/').pop() || `doc_${idx + 1}.pdf` : `doc_${idx + 1}.pdf`;
+          return {
+            id: String(d.id ?? idx),
+            orderNo: d.order_number || 'TR-2026-0418',
+            code: d.doc_type_code || d.type_code || 'DOC',
+            titleZh: d.type_name_cn || d.type_code || '报关单证',
+            titleRu: d.type_name_ru || d.type_code || 'Документ',
+            filename: d.filename || derivedName,
+            sizeKb: Number(d.size_kb || 256),
+            status,
+            ownerZh: '相关协同方',
+            ownerRu: 'Сторона сделки',
+            required: Boolean(d.is_required ?? true),
+            downloadUrl: urlStr || undefined,
+            fileHash: d.file_hash || undefined,
+            expiresAt: d.expires_at || undefined,
+            verifiedByName: d.verified_by_name || undefined,
+          };
+        })
       : null;
 
   const mappedPayments: PaymentItem[] | null =

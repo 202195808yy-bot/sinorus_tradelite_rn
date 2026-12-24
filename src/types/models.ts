@@ -157,11 +157,15 @@ export interface DocumentItem {
   titleRu: string;
   filename: string;
   sizeKb: number;
-  status: 'verified' | 'pending' | 'expiring' | 'missing';
+  status: 'verified' | 'pending' | 'expiring' | 'missing' | 'rejected';
   ownerZh: string;
   ownerRu: string;
   daysLeft?: number;
   required: boolean;
+  downloadUrl?: string;
+  fileHash?: string;
+  expiresAt?: string;
+  verifiedByName?: string;
 }
 
 export interface PaymentItem {
