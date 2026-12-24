@@ -295,17 +295,34 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
               : 'pending';
           const urlStr = String(d.download_url || d.file_url || '');
           const derivedName = urlStr ? urlStr.split('/').pop() || `doc_${idx + 1}.pdf` : `doc_${idx + 1}.pdf`;
+          const docCode = String(d.doc_type_code || d.type_code || 'DOC').toUpperCase();
+          const ownerZh =
+            docCode === 'CONTRACT'
+              ? '采购商 / 供应商'
+              : docCode === 'INVOICE' || docCode === 'CERT_ORIG'
+              ? '供应商'
+              : docCode === 'PACKING' || docCode === 'SMGS' || docCode === 'CMR' || docCode === 'BL'
+              ? '供应商 / 物流商'
+              : '交易相关方';
+          const ownerRu =
+            docCode === 'CONTRACT'
+              ? 'Покупатель / Поставщик'
+              : docCode === 'INVOICE' || docCode === 'CERT_ORIG'
+              ? 'Поставщик'
+              : docCode === 'PACKING' || docCode === 'SMGS' || docCode === 'CMR' || docCode === 'BL'
+              ? 'Поставщик / Логист'
+              : 'Стороны сделки';
           return {
             id: String(d.id ?? idx),
             orderNo: d.order_number || 'TR-2026-0418',
-            code: d.doc_type_code || d.type_code || 'DOC',
+            code: docCode,
             titleZh: d.type_name_cn || d.type_code || '报关单证',
             titleRu: d.type_name_ru || d.type_code || 'Документ',
             filename: d.filename || derivedName,
             sizeKb: Number(d.size_kb || 256),
             status,
-            ownerZh: '相关协同方',
-            ownerRu: 'Сторона сделки',
+            ownerZh,
+            ownerRu,
             required: Boolean(d.is_required ?? true),
             downloadUrl: urlStr || undefined,
             fileHash: d.file_hash || undefined,

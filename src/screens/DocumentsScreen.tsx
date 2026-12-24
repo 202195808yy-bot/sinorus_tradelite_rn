@@ -307,6 +307,16 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
     : effectiveDocs.filter((d) => d.status !== 'missing').length;
   const compRequired = completeness ? completeness.required_count : effectiveDocs.length;
 
+  const ownerLabelForCode = (code: string, zh: boolean) => {
+    const c = (code || '').toUpperCase();
+    if (c === 'CONTRACT') return zh ? '采购商 / 供应商' : 'Покупатель / Поставщик';
+    if (c === 'INVOICE' || c === 'CERT_ORIG') return zh ? '供应商' : 'Поставщик';
+    if (c === 'PACKING' || c === 'SMGS' || c === 'CMR' || c === 'BL' || c === 'AWB') {
+      return zh ? '供应商 / 物流商' : 'Поставщик / Логист';
+    }
+    return zh ? '交易相关方' : 'Стороны сделки';
+  };
+
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
       <HeaderBar title={isZh ? '报关单证中心 (UC-08)' : 'Таможенные документы (UC-08)'} onBack={() => navigation.goBack()} />
@@ -315,7 +325,7 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
       <View style={styles.tabBar}>
         {[
           { k: 'list', zh: `单证列表 (${effectiveDocs.length})`, ru: `Список (${effectiveDocs.length})`, show: true },
-          { k: 'matrix', zh: '齐套性矩阵', ru: 'Комплектность', show: true },
+          { k: 'matrix', zh: '清关清单', ru: 'Пакет таможни', show: true },
           { k: 'upload', zh: '📷 拍照上传', ru: '📷 Загрузка', show: canUpload },
         ]
           .filter((tb) => tb.show)
@@ -532,16 +542,23 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                 expires_at: null,
               };
             })).map((item) => {
-              const b = badgeFor(item.status);
+              const docIdStr = item.document_id ? String(item.document_id) : null;
+              const effStatus = (docIdStr && localStatusOverride[docIdStr]) || item.status;
+              const b = badgeFor(effStatus);
               const canRoleUpload = canUpload && RBAC.canUploadDocType(role, item.code);
+              const isPendingVerify = effStatus === 'uploaded' || effStatus === 'pending';
+              const isBusy = Boolean(docIdStr && busyDocId === docIdStr);
               return (
-                <View key={item.code} style={styles.card}>
+                <View key={item.code} style={[styles.card, effStatus === 'missing' && { borderColor: '#FECACA' }]}>
                   <View style={styles.rowBetween}>
                     <Text style={styles.docTitle}>
                       {item.is_required ? '★ ' : ''}[{item.code}] {isZh ? item.name_cn : item.name_ru}
                     </Text>
                     <StatusPill label={b.label} variant={b.variant} />
                   </View>
+                  <Text style={styles.ownerText}>
+                    {isZh ? `责任方：${ownerLabelForCode(item.code, true)}` : `Ответств.: ${ownerLabelForCode(item.code, false)}`}
+                  </Text>
                   <View style={styles.rowBetween}>
                     <Text style={styles.docMeta}>
                       {item.expires_at
@@ -550,17 +567,45 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                         ? isZh ? '清关必传项' : 'Обязательно для таможни'
                         : isZh ? '选传项' : 'Необязательно'}
                     </Text>
-                    {item.status === 'missing' && canRoleUpload && (
-                      <Pressable
-                        style={styles.smallBtn}
-                        onPress={() => {
-                          setUploadDocTypeId(item.doc_type_id);
-                          setTab('upload');
-                        }}
-                      >
-                        <Text style={styles.smallBtnText}>{isZh ? '去补传 →' : 'Загрузить →'}</Text>
-                      </Pressable>
-                    )}
+                    <View style={{ flexDirection: 'row', gap: 6 }}>
+                      {isBusy ? (
+                        <ActivityIndicator size="small" color={THEME.colors.primary} />
+                      ) : (
+                        <>
+                          {isPendingVerify && canVerify && docIdStr && (
+                            <>
+                              <Pressable
+                                style={[styles.smallBtn, { backgroundColor: THEME.colors.successBg }]}
+                                onPress={() => handleVerify(docIdStr, isZh ? item.name_cn : item.name_ru)}
+                              >
+                                <Text style={[styles.smallBtnText, { color: THEME.colors.success }]}>
+                                  {isZh ? '✓ 核验通过' : '✓ Подтв.'}
+                                </Text>
+                              </Pressable>
+                              <Pressable
+                                style={[styles.smallBtn, { backgroundColor: THEME.colors.errorBg }]}
+                                onPress={() => handleReject(docIdStr, isZh ? item.name_cn : item.name_ru)}
+                              >
+                                <Text style={[styles.smallBtnText, { color: THEME.colors.error }]}>
+                                  {isZh ? '✕ 退回' : '✕ Откл.'}
+                                </Text>
+                              </Pressable>
+                            </>
+                          )}
+                          {(effStatus === 'missing' || effStatus === 'rejected') && canRoleUpload && (
+                            <Pressable
+                              style={styles.smallBtn}
+                              onPress={() => {
+                                setUploadDocTypeId(item.doc_type_id);
+                                setTab('upload');
+                              }}
+                            >
+                              <Text style={styles.smallBtnText}>{isZh ? '去补传 →' : 'Загрузить →'}</Text>
+                            </Pressable>
+                          )}
+                        </>
+                      )}
+                    </View>
                   </View>
                 </View>
               );
