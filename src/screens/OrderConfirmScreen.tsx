@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { ScrollView, View, Text, Pressable, Alert, StyleSheet } from 'react-native';
+import { ScrollView, View, Text, Pressable, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
+import { feedback } from '../components/FeedbackHost';
 import { useApp } from '../context/AppContext';
 import { HeaderBar } from '../components/HeaderBar';
 import { THEME } from '../theme/theme';
@@ -45,9 +46,10 @@ export const OrderConfirmScreen: React.FC = () => {
           disabled={!accepted}
           style={[styles.primaryBtn, !accepted && { opacity: 0.45 }]}
           onPress={() => {
-            Alert.alert(
+            feedback.toast(
+              'success',
               isZh ? '订单已提交' : 'Заявка отправлена',
-              isZh ? '系统已自动生成 6 个履约阶段。' : 'Создано 6 этапов исполнения заказа.'
+              isZh ? '系统已自动生成 6 个履约阶段' : 'Создано 6 этапов исполнения заказа'
             );
             navigation.popToTop();
           }}

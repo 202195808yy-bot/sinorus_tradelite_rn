@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert, ActivityIndicator, Switch } from 'react-native';
+import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, ActivityIndicator, Switch } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { feedback } from '../components/FeedbackHost';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
@@ -69,13 +70,15 @@ export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     const res = await switchOrganization(companyId);
     setSwitchingId(null);
     if (res.ok) {
-      Alert.alert(
+      feedback.toast(
+        'success',
         isZh ? '企业组织已切换' : 'Организация переключена',
         localizeApiMessage(res.detail || '', lang) ||
-          (isZh ? '已重新签发企业 JWT 令牌并同步 RBAC 权限。' : 'Токен JWT и права RBAC обновлены.')
+          (isZh ? '已重新签发企业 JWT 令牌并同步 RBAC 权限' : 'Токен JWT и права RBAC обновлены')
       );
     } else {
-      Alert.alert(
+      feedback.toast(
+        'error',
         isZh ? '切换失败' : 'Ошибка переключения',
         localizeApiMessage(res.errorMessage || '', lang)
       );
@@ -265,7 +268,8 @@ export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
               onPress={async () => {
                 updateServerUrl(urlDraft);
                 const ok = await pingServer();
-                Alert.alert(
+                feedback.toast(
+                  ok ? 'success' : 'error',
                   ok ? (isZh ? '后端在线' : 'Сервер онлайн') : isZh ? '后端未连接' : 'Сервер недоступен',
                   `${urlDraft}/api/v1/health/`
                 );
@@ -294,9 +298,10 @@ export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                 onPress={async () => {
                   await storage.clearBiometricCreds();
                   setBioBoundEmail(null);
-                  Alert.alert(
+                  feedback.toast(
+                    'info',
                     isZh ? '已解除指纹绑定' : 'Биометрия отвязана',
-                    isZh ? '本地加密指纹令牌已清除。' : 'Локальный биометрический токен удалён.'
+                    isZh ? '本地加密指纹令牌已清除' : 'Локальный биометрический токен удалён'
                   );
                 }}
               >

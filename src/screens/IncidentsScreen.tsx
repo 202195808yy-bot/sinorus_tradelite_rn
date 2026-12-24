@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert, RefreshControl } from 'react-native';
+import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { feedback } from '../components/FeedbackHost';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
@@ -27,9 +28,10 @@ export const IncidentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
   const handleReport = async () => {
     const clean = desc.trim() || (isZh ? '口岸查验异常待处理' : 'Инцидент на КПП');
     await reportIncident('TR-2026-0418', incType, clean);
-    Alert.alert(
+    feedback.toast(
+      'success',
       isZh ? '异常已登记' : 'Инцидент зарегистрирован',
-      isZh ? '已写入 Redux 状态并同步至 Django 后端。' : 'Сохранено в Redux и отправлено на сервер.'
+      isZh ? '已写入状态并同步至 Django 后端' : 'Сохранено и отправлено на сервер'
     );
     setDesc('');
   };

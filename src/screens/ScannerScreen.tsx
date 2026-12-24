@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { ScrollView, View, Text, Pressable, Alert, StyleSheet } from 'react-native';
+import { ScrollView, View, Text, Pressable, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
+import { feedback } from '../components/FeedbackHost';
 import { useApp } from '../context/AppContext';
 import { HeaderBar } from '../components/HeaderBar';
 import { AccessDeniedCard } from '../components/AccessDeniedCard';
@@ -76,9 +77,10 @@ export const ScannerScreen: React.FC = () => {
                 titleZh: `扫码绑定批次 (${code})`,
                 titleRu: `Привязка кода (${code})`,
               });
-              Alert.alert(
-                isZh ? '已写入离线队列' : 'Добавлено в очередь',
-                isZh ? '联网后将自动同步至服务端。' : 'Будет отправлено при восстановлении сети.'
+              feedback.toast(
+                'success',
+                isZh ? '已写入离线同步队列' : 'Добавлено в очередь',
+                isZh ? '联网后将自动同步至服务端' : 'Будет отправлено при восстановлении сети'
               );
               navigation.navigate('OfflineSync');
             }}

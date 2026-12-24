@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert } from 'react-native';
+import { View, Text, TextInput, Pressable, ScrollView, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { feedback } from '../components/FeedbackHost';
 import { HeaderBar } from '../components/HeaderBar';
 import { AccessDeniedCard } from '../components/AccessDeniedCard';
 import { StatusPill } from '../components/StatusPill';
@@ -38,11 +39,12 @@ export const SupplierQuoteScreen: React.FC<{ navigation: any }> = ({ navigation 
   const approxRub = Math.round(numPrice * FX_RATES.cnyToRub).toLocaleString('ru-RU');
 
   const handleSubmit = () => {
-    Alert.alert(
+    feedback.toast(
+      'success',
       isZh ? '报价已提交' : 'Оффер отправлен',
       isZh
-        ? `已向买方提交 ¥ ${price} 正式报价（自动译为俄语并推送比价看板）。`
-        : `Оффер ¥ ${price} отправлен покупателю с автопереводом RU↔ZH.`
+        ? `已向买方提交 ¥ ${price} 正式报价并自动译为俄语`
+        : `Оффер ¥ ${price} отправлен с автопереводом RU↔ZH`
     );
     navigation.navigate('CompareOffers');
   };

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { View, Text, Pressable, ScrollView, StyleSheet, Alert } from 'react-native';
+import { View, Text, Pressable, ScrollView, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { feedback } from '../components/FeedbackHost';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
@@ -87,15 +88,16 @@ export const OfflineSyncScreen: React.FC<{ navigation: any }> = ({ navigation })
           style={styles.primaryBtn}
           onPress={async () => {
             const res = await syncNowWithServer();
-            Alert.alert(
+            feedback.toast(
+              res.mode === 'live' ? 'success' : 'warning',
               isZh ? '同步完成' : 'Синхронизация завершена',
               res.mode === 'live'
                 ? isZh
-                  ? `已通过 /api/v1/sync/batch/ 成功同步 ${res.synced} 条记录至 Django 后端。`
-                  : `Синхронизировано ${res.synced} записей через /api/v1/sync/batch/.`
+                  ? `已同步 ${res.synced} 条记录至 Django 后端`
+                  : `Синхронизировано ${res.synced} записей`
                 : isZh
-                ? `后端暂不可达，已在本地标记 ${res.synced} 条离线演练记录完成。`
-                : `Сервер недоступен — локально обработано ${res.synced} записей.`
+                ? `已在本地处理 ${res.synced} 条离线演练记录`
+                : `Локально обработано ${res.synced} записей`
             );
           }}
         >

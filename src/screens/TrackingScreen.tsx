@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert, RefreshControl } from 'react-native';
+import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { feedback } from '../components/FeedbackHost';
 import { HeaderBar } from '../components/HeaderBar';
 import { AccessDeniedCard } from '../components/AccessDeniedCard';
 import { StatusPill } from '../components/StatusPill';
@@ -114,7 +115,7 @@ export const TrackingScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
             <TextInput style={[styles.input, { flex: 1 }]} value={trackInput} onChangeText={setTrackInput} />
             <Pressable
               style={styles.syncBtn}
-              onPress={() => Alert.alert(isZh ? '接口同步已触发' : 'Синхронизация API', `${provider.toUpperCase()} · ${trackInput}`)}
+              onPress={() => feedback.toast('info', isZh ? '接口同步已触发' : 'Синхронизация API', `${provider.toUpperCase()} · ${trackInput}`)}
             >
               <Text style={styles.syncBtnText}>{isZh ? '接口同步' : 'Синхр.'}</Text>
             </Pressable>

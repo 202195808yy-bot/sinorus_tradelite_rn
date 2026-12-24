@@ -4,7 +4,6 @@ import {
   Text,
   TextInput,
   Pressable,
-  Alert,
   StyleSheet,
   ScrollView,
   ActivityIndicator,
@@ -13,6 +12,7 @@ import {
 } from 'react-native';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { feedback } from '../components/FeedbackHost';
 import { useApp } from '../context/AppContext';
 import { localizeApiMessage } from '../i18n/translations';
 import { DEFAULT_SERVER_URL } from '../services/apiClient';
@@ -178,16 +178,17 @@ export const LoginScreen: React.FC = () => {
             ? `无法连接服务器 (${urlInput})，请检查网络或切换离线模式`
             : `Сервер ${urlInput} недоступен. Проверьте сеть.`
         );
-        Alert.alert(
-          isZh ? '服务器暂不可达' : 'Сервер недоступен',
-          isZh
+        feedback.dialog({
+          tone: 'warning',
+          title: isZh ? '服务器暂不可达' : 'Сервер недоступен',
+          message: isZh
             ? `无法连接到 ${urlInput}（非密码错误）。是否进入离线演示模式？`
             : `Не удалось подключиться к ${urlInput}. Войти в автономный демо-режим?`,
-          [
+          buttons: [
             { text: isZh ? '取消' : 'Отмена', style: 'cancel' },
-            { text: isZh ? '离线演示进入' : 'Офлайн-демо', onPress: () => setIsLoggedIn(true) },
-          ]
-        );
+            { text: isZh ? '离线演示进入' : 'Офлайн-демо', style: 'primary', onPress: () => setIsLoggedIn(true) },
+          ],
+        });
       }
     }
   };
@@ -197,7 +198,8 @@ export const LoginScreen: React.FC = () => {
     updateServerUrl(urlInput);
     const ok = await pingServer();
     setPinging(false);
-    Alert.alert(
+    feedback.toast(
+      ok ? 'success' : 'error',
       ok ? (isZh ? '后端连接正常' : 'Сервер онлайн') : isZh ? '无法连接后端' : 'Сервер недоступен',
       ok ? `${urlInput}/api/v1/health/ · 200 OK` : `${urlInput}/api/v1/health/`
     );
@@ -206,27 +208,33 @@ export const LoginScreen: React.FC = () => {
   const handleBiometric = async () => {
     setErrorMsg(null);
     if (!bioInfo.hasHardware) {
-      Alert.alert(
-        isZh ? '设备不支持生物识别' : 'Биометрия не поддерживается',
-        isZh ? '当前设备未检测到指纹或面容识别传感器。' : 'На этом устройстве не обнаружен сканер отпечатка или Face ID.'
-      );
+      feedback.dialog({
+        tone: 'info',
+        title: isZh ? '设备不支持生物识别' : 'Биометрия не поддерживается',
+        message: isZh ? '当前设备未检测到指纹或面容识别传感器。' : 'На этом устройстве не обнаружен сканер отпечатка или Face ID.',
+        buttons: [{ text: isZh ? '知道了' : 'ОК', style: 'primary' }],
+      });
       return;
     }
     if (!bioInfo.isEnrolled) {
-      Alert.alert(
-        isZh ? '未录入生物识别信息' : 'Биометрия не настроена',
-        isZh ? '请先在手机「系统设置 → 安全」中录入指纹或面容后再使用。' : 'Сначала добавьте отпечаток пальца или Face ID в настройках устройства.'
-      );
+      feedback.dialog({
+        tone: 'warning',
+        title: isZh ? '未录入生物识别信息' : 'Биометрия не настроена',
+        message: isZh ? '请先在手机「系统设置 → 安全」中录入指纹或面容后再使用。' : 'Сначала добавьте отпечаток пальца или Face ID в настройках устройства.',
+        buttons: [{ text: isZh ? '知道了' : 'ОК', style: 'primary' }],
+      });
       return;
     }
     const creds = await storage.loadBiometricCreds();
     if (!creds) {
-      Alert.alert(
-        isZh ? '尚未绑定本机指纹令牌' : 'Аккаунт не привязан',
-        isZh
+      feedback.dialog({
+        tone: 'info',
+        title: isZh ? '尚未绑定本机指纹令牌' : 'Аккаунт не привязан',
+        message: isZh
           ? '请先使用企业账号和密码成功登录一次，系统将自动加密保存本机指纹令牌。'
-          : 'Сначала войдите один раз по паролю — приложение зашифрует и привяжет локальный токен.'
-      );
+          : 'Сначала войдите один раз по паролю — приложение зашифрует и привяжет локальный токен.',
+        buttons: [{ text: isZh ? '去密码登录' : 'Войти по паролю', style: 'primary' }],
+      });
       return;
     }
 
@@ -258,16 +266,17 @@ export const LoginScreen: React.FC = () => {
               : 'Сохранённые учётные данные устарели. Войдите по паролю заново.'
           );
         } else {
-          Alert.alert(
-            isZh ? '服务器暂不可达' : 'Сервер недоступен',
-            isZh
+          feedback.dialog({
+            tone: 'warning',
+            title: isZh ? '服务器暂不可达' : 'Сервер недоступен',
+            message: isZh
               ? '已通过本机指纹核验，但当前无法连接服务器。是否进入离线演示模式？'
               : 'Биометрия подтверждена, но сервер недоступен. Войти в офлайн-режим?',
-            [
+            buttons: [
               { text: isZh ? '取消' : 'Отмена', style: 'cancel' },
-              { text: isZh ? '离线演示进入' : 'Офлайн-демо', onPress: () => setIsLoggedIn(true) },
-            ]
-          );
+              { text: isZh ? '离线演示进入' : 'Офлайн-демо', style: 'primary', onPress: () => setIsLoggedIn(true) },
+            ],
+          });
         }
       }
     } finally {
@@ -361,12 +370,14 @@ export const LoginScreen: React.FC = () => {
                   <Text style={styles.label}>{isZh ? '登录密码' : 'Пароль'}</Text>
                   <Pressable
                     onPress={() =>
-                      Alert.alert(
-                        isZh ? '重置企业密码' : 'Восстановление пароля',
-                        isZh
+                      feedback.dialog({
+                        tone: 'info',
+                        title: isZh ? '重置企业密码' : 'Восстановление пароля',
+                        message: isZh
                           ? '请切换至「一次性验证码 (OTP)」登录，或联系企业管理员 (R6) 重置。'
-                          : 'Используйте вход по коду OTP или обратитесь к администратору (R6).'
-                      )
+                          : 'Используйте вход по коду OTP или обратитесь к администратору (R6).',
+                        buttons: [{ text: isZh ? '知道了' : 'ОК', style: 'primary' }],
+                      })
                     }
                   >
                     <Text style={styles.forgotLink}>{isZh ? '忘记密码？' : 'Забыли пароль?'}</Text>

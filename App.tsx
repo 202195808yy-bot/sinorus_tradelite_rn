@@ -7,6 +7,7 @@ import { store, useAppDispatch } from './src/store';
 import { hydrateSessionThunk, logout, pingServerThunk } from './src/store/slices/authSlice';
 import { hydrateSyncQueueThunk } from './src/store/slices/syncSlice';
 import { hydrateTodosThunk, refreshLiveDataThunk } from './src/store/slices/tradeSlice';
+import { FeedbackHost } from './src/components/FeedbackHost';
 import { RootNavigator } from './src/navigation/RootNavigator';
 
 function Bootstrapper() {
@@ -35,6 +36,7 @@ function Bootstrapper() {
     <>
       <StatusBar barStyle="dark-content" />
       <RootNavigator />
+      <FeedbackHost />
     </>
   );
 }

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert, RefreshControl } from 'react-native';
+import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { feedback } from '../components/FeedbackHost';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
@@ -116,14 +117,14 @@ export const PaymentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
                     style={[styles.actionBtn, { backgroundColor: THEME.colors.success, flex: 2 }]}
                     onPress={async () => {
                       await confirmPayment(p.id);
-                      Alert.alert(isZh ? '已核销到账' : 'Оплата подтверждена', `${p.number} (${p.bankRef})`);
+                      feedback.toast('success', isZh ? '已核销到账' : 'Оплата подтверждена', `${p.number} (${p.bankRef})`);
                     }}
                   >
                     <Text style={styles.actionBtnText}>{isZh ? '✓ 确认到账核销' : '✓ Подтвердить'}</Text>
                   </Pressable>
                   <Pressable
                     style={[styles.actionBtn, { backgroundColor: THEME.colors.errorBg, flex: 1 }]}
-                    onPress={() => Alert.alert(isZh ? '已标记争议' : 'Спор открыт', p.number)}
+                    onPress={() => feedback.toast('error', isZh ? '已标记争议' : 'Спор открыт', p.number)}
                   >
                     <Text style={[styles.actionBtnText, { color: THEME.colors.error }]}>{isZh ? '未到账' : 'Спор'}</Text>
                   </Pressable>
@@ -143,7 +144,7 @@ export const PaymentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
                     style={[styles.actionBtn, { backgroundColor: THEME.colors.primary, paddingHorizontal: 14 }]}
                     onPress={async () => {
                       await submitPaymentProof(p.id, refInput);
-                      Alert.alert(isZh ? '付款凭证已提交' : 'Платёж отправлен', refInput);
+                      feedback.toast('success', isZh ? '付款凭证已提交' : 'Платёж отправлен', refInput);
                     }}
                   >
                     <Text style={styles.actionBtnText}>{isZh ? '提交凭证' : 'Отправить'}</Text>

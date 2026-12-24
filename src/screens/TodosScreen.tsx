@@ -7,9 +7,9 @@ import {
   ScrollView,
   StyleSheet,
   RefreshControl,
-  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { feedback } from '../components/FeedbackHost';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
@@ -128,9 +128,10 @@ export const TodosScreen: React.FC<{ navigation: any; route?: any }> = ({ naviga
   const handleCreate = () => {
     const clean = newTitle.trim();
     if (!clean) {
-      Alert.alert(
+      feedback.toast(
+        'warning',
         isZh ? '请输入待办内容' : 'Введите текст задачи',
-        isZh ? '待办标题不能为空。' : 'Название задачи не может быть пустым.'
+        isZh ? '待办标题不能为空' : 'Название задачи не может быть пустым'
       );
       return;
     }

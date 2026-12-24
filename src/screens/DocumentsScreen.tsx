@@ -6,7 +6,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Alert,
   RefreshControl,
   ActivityIndicator,
   Image,
@@ -16,6 +15,7 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AccessDeniedCard } from '../components/AccessDeniedCard';
+import { feedback } from '../components/FeedbackHost';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill, PillVariant } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
@@ -251,22 +251,26 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
       if (apiOnline) {
         const res = await tradeApi.sendChaseReminder({ orderNo, docNames: [docTitle], lang });
         setChasedMap((prev) => ({ ...prev, [key]: nowTime }));
-        Alert.alert(
-          isZh ? `已向${who}发送真实催办` : 'Напоминание отправлено',
-          res.delivered
+        feedback.dialog({
+          tone: 'success',
+          title: isZh ? `已向${who}发送催办` : 'Напоминание отправлено',
+          message: res.delivered
             ? isZh
-              ? `已写入订单 ${orderNo} 协同消息并自动双语翻译推送通知。\n${res.translated ? `俄文译文：${res.translated}` : ''}`
+              ? `已写入订单 ${orderNo} 协同消息并自动向责任方推送双语通知。`
               : `Отправлено в чат заказа ${orderNo} с автопереводом и push-уведомлением.`
             : isZh
             ? `已登记对订单 ${orderNo}「${docTitle}」的催办提醒。`
             : `Напоминание по документу «${docTitle}» зафиксировано.`,
-          RBAC.canUseChat(role)
+          quote: res.translated
+            ? isZh ? `俄文自动译文：${res.translated}` : `Перевод ZH: ${res.translated}`
+            : undefined,
+          buttons: RBAC.canUseChat(role)
             ? [
-                { text: isZh ? '知道了' : 'ОК', style: 'cancel' },
-                { text: isZh ? '查看消息 →' : 'Открыть чат →', onPress: () => navigation.navigate('ChatDetail') },
+                { text: isZh ? '留在当前页' : 'Закрыть', style: 'cancel' },
+                { text: isZh ? '查看消息 →' : 'Открыть чат →', style: 'primary', onPress: () => navigation.navigate('ChatDetail') },
               ]
-            : [{ text: isZh ? '知道了' : 'ОК' }]
-        );
+            : [{ text: isZh ? '知道了' : 'ОК', style: 'primary' }],
+        });
       } else {
         addSyncOp({
           id: `chase-${Date.now()}`,
@@ -278,13 +282,14 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
           titleRu: `Офлайн-напоминание: ${docTitle}`,
         });
         setChasedMap((prev) => ({ ...prev, [key]: nowTime }));
-        Alert.alert(
+        feedback.toast(
+          'warning',
           isZh ? '已加入离线催办队列' : 'Добавлено в офлайн-очередь',
-          isZh ? '恢复网络后将自动向责任方推送双语催办消息。' : 'Будет отправлено при восстановлении сети.'
+          isZh ? '恢复网络后将自动向责任方推送双语催办消息' : 'Будет отправлено при восстановлении сети'
         );
       }
     } catch {
-      Alert.alert(isZh ? '催办发送失败' : 'Ошибка отправки', isZh ? '请检查网络连接后重试。' : 'Проверьте сеть и повторите.');
+      feedback.toast('error', isZh ? '催办发送失败' : 'Ошибка отправки', isZh ? '请检查网络连接后重试' : 'Проверьте сеть и повторите');
     } finally {
       setChasingKey(null);
     }
@@ -317,20 +322,22 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
         updates[`${targetOrderNo}:${it.code}`] = nowTime;
       });
       setChasedMap((prev) => ({ ...prev, ...updates }));
-      Alert.alert(
-        isZh ? '批量催办已发出' : 'Массовое напоминание отправлено',
-        isZh
-          ? `已就订单 ${targetOrderNo} 缺失的 ${names.length} 份单证（${names.join('、')}）向责任方发送双语消息与通知。`
-          : `Отправлено напоминание по ${names.length} документам заказа ${targetOrderNo}.`,
-        RBAC.canUseChat(role)
+      feedback.dialog({
+        tone: 'warning',
+        title: isZh ? `已批量催办 ${names.length} 份缺件` : `Отправлено по ${names.length} док.`,
+        message: isZh
+          ? `已就订单 ${targetOrderNo} 缺失的单证向责任方发送双语消息与通知：`
+          : `Ответственным по заказу ${targetOrderNo} направлено напоминание:`,
+        quote: names.join(isZh ? '、' : ', '),
+        buttons: RBAC.canUseChat(role)
           ? [
               { text: isZh ? '知道了' : 'ОК', style: 'cancel' },
-              { text: isZh ? '查看消息 →' : 'Открыть чат →', onPress: () => navigation.navigate('ChatDetail') },
+              { text: isZh ? '查看消息 →' : 'Открыть чат →', style: 'primary', onPress: () => navigation.navigate('ChatDetail') },
             ]
-          : [{ text: isZh ? '知道了' : 'ОК' }]
-      );
+          : [{ text: isZh ? '知道了' : 'ОК', style: 'primary' }],
+      });
     } catch {
-      Alert.alert(isZh ? '催办发送失败' : 'Ошибка отправки', isZh ? '请稍后重试。' : 'Повторите позже.');
+      feedback.toast('error', isZh ? '催办发送失败' : 'Ошибка отправки', isZh ? '请稍后重试' : 'Повторите позже');
     } finally {
       setChasingKey(null);
     }
@@ -339,10 +346,12 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
   const handlePickFromCamera = async () => {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert(
-        isZh ? '需要相机权限' : 'Требуется доступ к камере',
-        isZh ? '请在手机系统设置中允许访问相机以拍摄报关单证。' : 'Разрешите доступ к камере в настройках телефона.'
-      );
+      feedback.dialog({
+        tone: 'warning',
+        title: isZh ? '需要相机权限' : 'Требуется доступ к камере',
+        message: isZh ? '请在手机系统设置中允许访问相机以拍摄报关单证。' : 'Разрешите доступ к камере в настройках телефона.',
+        buttons: [{ text: isZh ? '我知道了' : 'Понятно', style: 'primary' }],
+      });
       return;
     }
     const res = await ImagePicker.launchCameraAsync({ quality: 0.8 });
@@ -355,10 +364,12 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
   const handlePickFromGallery = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert(
-        isZh ? '需要相册权限' : 'Требуется доступ к галерее',
-        isZh ? '请允许访问手机相册以选择单证照片。' : 'Разрешите доступ к галерее в настройках телефона.'
-      );
+      feedback.dialog({
+        tone: 'warning',
+        title: isZh ? '需要相册权限' : 'Требуется доступ к галерее',
+        message: isZh ? '请允许访问手机相册以选择单证照片。' : 'Разрешите доступ к галерее в настройках телефона.',
+        buttons: [{ text: isZh ? '我知道了' : 'Понятно', style: 'primary' }],
+      });
       return;
     }
     const res = await ImagePicker.launchImageLibraryAsync({ quality: 0.85 });
@@ -377,13 +388,14 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
       }
       setLocalStatusOverride((prev) => ({ ...prev, [docId]: 'verified' }));
       await loadBackendDocMeta();
-      Alert.alert(
+      feedback.toast(
+        'success',
         isZh ? '报关单证核验通过' : 'Документ подтверждён',
-        isZh ? `已通过 R4 报关验真：${title}` : `Верифицирован брокером R4: ${title}`
+        isZh ? `已通过 R4 报关验真：${title}` : `Верифицирован R4: ${title}`
       );
     } catch (err: any) {
       const msg = err?.response?.data?.detail || (isZh ? '核验失败，请确认当前为 R4 报关代理账号' : 'Ошибка проверки');
-      Alert.alert(isZh ? '核验受限' : 'Ошибка', localizeApiMessage(String(msg), lang));
+      feedback.toast('error', isZh ? '核验受限' : 'Ошибка', localizeApiMessage(String(msg), lang));
     } finally {
       setBusyDocId(null);
     }
@@ -398,36 +410,53 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
       }
       setLocalStatusOverride((prev) => ({ ...prev, [docId]: 'rejected' }));
       await loadBackendDocMeta();
-      Alert.alert(
+      feedback.toast(
+        'warning',
         isZh ? '已退回责任方重传' : 'Документ отклонён',
-        isZh ? `「${title}」已退回（原因：${reason}），责任方将收到补传通知。` : `«${title}» отклонён (${reason}).`
+        `${title} · ${reason}`
       );
     } catch (err: any) {
       const msg = err?.response?.data?.detail || (isZh ? '退回操作失败' : 'Ошибка отклонения');
-      Alert.alert(isZh ? '操作失败' : 'Ошибка', localizeApiMessage(String(msg), lang));
+      feedback.toast('error', isZh ? '操作失败' : 'Ошибка', localizeApiMessage(String(msg), lang));
     } finally {
       setBusyDocId(null);
     }
   };
 
   const promptRejectWithReason = (docId: string, title: string) => {
-    Alert.alert(
-      isZh ? '选择退回原因' : 'Причина отклонения',
-      isZh ? `请为「${title}」选择常见退回原因：` : `Укажите причину для «${title}»:`,
-      [
-        { text: isZh ? '印章/签字模糊' : 'Нечёткая печать', onPress: () => executeReject(docId, title, isZh ? '印章/签字模糊' : 'Нечёткая печать') },
-        { text: isZh ? '金额/件数与合同不符' : 'Несовпадение суммы/кол-ва', onPress: () => executeReject(docId, title, isZh ? '金额/件数与合同不符' : 'Несовпадение данных') },
-        { text: isZh ? '单证已过期' : 'Срок истёк', onPress: () => executeReject(docId, title, isZh ? '单证已过期' : 'Срок истёк') },
-        { text: isZh ? '取消' : 'Отмена', style: 'cancel' },
-      ]
-    );
+    feedback.sheet({
+      title: isZh ? '选择单证退回原因' : 'Причина отклонения документа',
+      subtitle: title,
+      cancelText: isZh ? '取消' : 'Отмена',
+      options: [
+        {
+          label: isZh ? '印章或签字模糊不清' : 'Нечёткая печать или подпись',
+          subLabel: isZh ? '要求责任方重新高清拍摄上传' : 'Требуется повторный скан',
+          tone: 'danger',
+          onPress: () => executeReject(docId, title, isZh ? '印章/签字模糊' : 'Нечёткая печать'),
+        },
+        {
+          label: isZh ? '金额 / 件数与外贸合同不符' : 'Несовпадение суммы / количества',
+          subLabel: isZh ? '需核对商业发票与合同一致' : 'Сверить инвойс и контракт',
+          tone: 'danger',
+          onPress: () => executeReject(docId, title, isZh ? '金额/件数不符' : 'Несовпадение данных'),
+        },
+        {
+          label: isZh ? '单证已过期或即将失效' : 'Срок действия истёк',
+          subLabel: isZh ? '请提供有效期内的最新版本' : 'Требуется актуальная версия',
+          tone: 'danger',
+          onPress: () => executeReject(docId, title, isZh ? '单证已过期' : 'Срок истёк'),
+        },
+      ],
+    });
   };
 
   const handleUploadSubmit = async () => {
     if (!pickedPhoto) {
-      Alert.alert(
+      feedback.toast(
+        'warning',
         isZh ? '请先拍摄或选择单证照片' : 'Выберите фото документа',
-        isZh ? '点击「📷 相机拍照」或「🖼 手机相册」选取扫描件后再上传。' : 'Сделайте фото или выберите скан из галереи.'
+        isZh ? '点击相机拍照或相册选图后再上传' : 'Сделайте фото или выберите файл'
       );
       return;
     }
@@ -447,11 +476,12 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
         });
         await Promise.all([refreshLiveData(), loadBackendDocMeta()]);
         setPickedPhoto(null);
-        Alert.alert(
+        feedback.toast(
+          'success',
           isZh ? '单证上传成功' : 'Документ загружен',
           isZh
-            ? `已上传「${chosenType.name_cn}」至订单 ${activeOrder?.number || ''}，等待 R4 报关代理核验。`
-            : `«${chosenType.name_ru}» загружен к заказу ${activeOrder?.number || ''} на проверку R4.`
+            ? `已上传「${chosenType.name_cn}」并完成 SHA-256 验签`
+            : `«${chosenType.name_ru}» загружен (SHA-256)`
         );
         setTab('matrix');
       } else {
@@ -465,15 +495,21 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
           titleRu: `Офлайн-загрузка: ${chosenType.name_ru}`,
         });
         setPickedPhoto(null);
-        Alert.alert(
+        feedback.toast(
+          'warning',
           isZh ? '已加入离线同步队列' : 'Добавлено в офлайн-очередь',
-          isZh ? '联网后将自动上传至 Django 单证库。' : 'Будет отправлено на сервер при восстановлении сети.'
+          isZh ? '联网后将自动上传至 Django 单证库' : 'Будет отправлено при восстановлении сети'
         );
         setTab('list');
       }
     } catch (err: any) {
       const msg = err?.response?.data?.detail || (isZh ? '上传失败，请检查角色权限或网络状态' : 'Ошибка загрузки');
-      Alert.alert(isZh ? '上传未通过' : 'Ошибка загрузки', localizeApiMessage(String(msg), lang));
+      feedback.dialog({
+        tone: 'error',
+        title: isZh ? '上传未通过' : 'Ошибка загрузки',
+        message: localizeApiMessage(String(msg), lang),
+        buttons: [{ text: isZh ? '我知道了' : 'Понятно', style: 'primary' }],
+      });
     } finally {
       setUploading(false);
     }

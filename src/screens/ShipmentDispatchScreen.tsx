@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert } from 'react-native';
+import { View, Text, TextInput, Pressable, ScrollView, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { feedback } from '../components/FeedbackHost';
 import { HeaderBar } from '../components/HeaderBar';
 import { AccessDeniedCard } from '../components/AccessDeniedCard';
 import { useApp } from '../context/AppContext';
@@ -66,10 +67,11 @@ export const ShipmentDispatchScreen: React.FC<{ navigation: any }> = ({ navigati
       titleZh: `批次发运 (${meta.icon} ${meta.zh}) · ${docRef}`,
       titleRu: `Отгрузка (${meta.icon} ${meta.ru}) · ${docRef}`,
     });
-    Alert.alert(
+    feedback.toast(
+      'success',
       isZh ? '发运已登记' : 'Отгрузка зарегистрирована',
       isZh
-        ? `${meta.icon} ${meta.zh} · 单据 ${docRef}${createInvoice ? '（已同步生成运费账单）' : ''}`
+        ? `${meta.icon} ${meta.zh} · 单据 ${docRef}${createInvoice ? '（已生成运费账单）' : ''}`
         : `${meta.icon} ${meta.ru} · Накладная ${docRef}`
     );
     navigation.navigate('Tracking');
