@@ -7,13 +7,21 @@
     "userInterfaceStyle": "light",
     "android": {
       "package": "com.vlsu.sinorustradelite",
+      "versionCode": 1,
+      "usesCleartextTraffic": true,
       "adaptiveIcon": {
         "backgroundColor": "#1565C0"
       },
       "permissions": [
-        "CAMERA"
+        "CAMERA",
+        "USE_BIOMETRIC",
+        "USE_FINGERPRINT"
       ]
     },
-    "plugins": []
+    "plugins": [
+      "expo-secure-store",
+      "expo-local-authentication",
+      "expo-image-picker"
+    ]
   }
 }
