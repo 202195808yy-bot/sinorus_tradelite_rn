@@ -378,10 +378,25 @@ export const tradeApi = {
     const srcLang = params.lang === 'zh' ? 'zh-CN' : 'ru-RU';
     const dstLang = params.lang === 'zh' ? 'ru-RU' : 'zh-CN';
     const msg = await this.sendMessage(Number(match.id), body, srcLang, dstLang);
+    const rawTr = String(msg?.body_translated || '').trim();
+    const docRuMap: Record<string, string> = {
+      商业发票: 'Коммерческий инвойс',
+      装箱单: 'Упаковочный лист',
+      原产地证书: 'Сертификат происхождения',
+      外贸合同: 'Внешнеторговый контракт',
+      报关单: 'Таможенная декларация',
+    };
+    const fallbackRuNames = params.docNames.map((n) => docRuMap[n] || n).join(', ');
+    const cleanTranslated =
+      !rawTr || rawTr.startsWith('[Auto ')
+        ? params.lang === 'zh'
+          ? `[Запрос документов] По заказу ${params.orderNo} отсутствуют обязательные документы: ${fallbackRuNames}. Просим ответственного загрузить скан для выпуска на таможне.`
+          : `【单证催办】订单 ${params.orderNo} 尚缺清关必传单证：${params.docNames.join('、')}，请责任方尽快拍照上传以免影响口岸放行。`
+        : rawTr;
     return {
       delivered: true,
       threadId: Number(match.id),
-      translated: msg?.body_translated || '',
+      translated: cleanTranslated,
     };
   },
 

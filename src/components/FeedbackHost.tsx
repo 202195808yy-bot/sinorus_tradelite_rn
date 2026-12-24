@@ -6,7 +6,7 @@ export type FeedbackTone = 'success' | 'info' | 'warning' | 'error';
 
 export interface DialogButton {
   text: string;
-  style?: 'primary' | 'danger' | 'cancel';
+  style?: 'primary' | 'secondary' | 'danger' | 'cancel';
   onPress?: () => void;
 }
 
@@ -142,6 +142,7 @@ export const FeedbackHost: React.FC = () => {
                       : [{ text: 'OK', style: 'primary' as const }]
                     ).map((btn, idx) => {
                       const isCancel = btn.style === 'cancel';
+                      const isSecondary = btn.style === 'secondary';
                       const isDanger = btn.style === 'danger';
                       return (
                         <Pressable
@@ -150,6 +151,8 @@ export const FeedbackHost: React.FC = () => {
                             styles.dialogBtn,
                             isCancel
                               ? styles.dialogBtnCancel
+                              : isSecondary
+                              ? styles.dialogBtnSecondary
                               : isDanger
                               ? { backgroundColor: THEME.colors.error }
                               : { backgroundColor: dTone.color },
@@ -160,7 +163,15 @@ export const FeedbackHost: React.FC = () => {
                             cb?.();
                           }}
                         >
-                          <Text style={[styles.dialogBtnText, isCancel && { color: THEME.colors.textSecondary }]}>
+                          <Text
+                            numberOfLines={1}
+                            adjustsFontSizeToFit
+                            style={[
+                              styles.dialogBtnText,
+                              isCancel && { color: THEME.colors.textSecondary },
+                              isSecondary && { color: THEME.colors.primary },
+                            ]}
+                          >
                             {btn.text}
                           </Text>
                         </Pressable>
@@ -297,21 +308,26 @@ const styles = StyleSheet.create({
     padding: 10,
   },
   quoteText: { fontSize: 12, lineHeight: 18, color: THEME.colors.textSecondary },
-  dialogBtnRow: { flexDirection: 'row', gap: 10, marginTop: 4 },
+  dialogBtnRow: { flexDirection: 'row', gap: 8, marginTop: 4 },
   dialogBtn: {
     flex: 1,
-    minHeight: 44,
-    borderRadius: 12,
+    minHeight: 42,
+    borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 12,
+    paddingHorizontal: 8,
   },
   dialogBtnCancel: {
     backgroundColor: THEME.colors.background,
     borderWidth: 1,
     borderColor: THEME.colors.border,
   },
-  dialogBtnText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '800' },
+  dialogBtnSecondary: {
+    backgroundColor: THEME.colors.highlightBg,
+    borderWidth: 1,
+    borderColor: THEME.colors.highlightBorder,
+  },
+  dialogBtnText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '800', textAlign: 'center' },
 
   sheetBackdrop: {
     flex: 1,

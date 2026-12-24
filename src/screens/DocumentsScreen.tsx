@@ -285,6 +285,7 @@ export const DocumentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
             { text: isZh ? '留在当前页' : 'Закрыть', style: 'cancel' },
             {
               text: isZh ? '查看订单 →' : 'К заказу →',
+              style: 'secondary',
               onPress: () => navigation.navigate('OrderDetail', { orderNo }),
             },
             ...(RBAC.canUseChat(role)
@@ -362,6 +363,7 @@ export const DocumentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
           { text: isZh ? '知道了' : 'ОК', style: 'cancel' },
           {
             text: isZh ? '查看订单 →' : 'К заказу →',
+            style: 'secondary',
             onPress: () => navigation.navigate('OrderDetail', { orderNo: targetOrderNo }),
           },
           ...(RBAC.canUseChat(role)
