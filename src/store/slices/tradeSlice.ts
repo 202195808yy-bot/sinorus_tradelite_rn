@@ -419,14 +419,28 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
           const trans = last?.body_translated || orig;
           const isOrigZh = /[\u4e00-\u9fff]/.test(orig);
           const lowSub = `${th.subject || ''} ${orig}`.toLowerCase();
-          const category: ChatThread['category'] =
-            lowSub.includes('异常') || lowSub.includes('инцидент') || lowSub.includes('滞留')
-              ? 'incident'
-              : lowSub.includes('报价') || lowSub.includes('rfq') || lowSub.includes('оффер')
-              ? 'rfq'
-              : lowSub.includes('付款') || lowSub.includes('单证') || lowSub.includes('催办') || lowSub.includes('оплат')
-              ? 'finance'
-              : 'order';
+          const isChaseOrFinance =
+            lowSub.includes('催办') ||
+            lowSub.includes('尚缺') ||
+            lowSub.includes('запрос документов') ||
+            lowSub.includes('напоминание') ||
+            lowSub.includes('付款') ||
+            lowSub.includes('cips') ||
+            lowSub.includes('оплат') ||
+            lowSub.includes('счёт');
+          const isIncident =
+            lowSub.includes('异常') ||
+            lowSub.includes('инцидент') ||
+            lowSub.includes('滞留') ||
+            lowSub.includes('破损') ||
+            lowSub.includes('延误');
+          const category: ChatThread['category'] = isIncident
+            ? 'incident'
+            : isChaseOrFinance
+            ? 'finance'
+            : lowSub.includes('报价') || lowSub.includes('rfq') || lowSub.includes('оффер')
+            ? 'rfq'
+            : 'order';
           const ts = last?.created_at ? String(last.created_at).slice(11, 16) : '—';
           const lastMsgKey = last ? String(last.id ?? last.created_at ?? orig) : undefined;
           return {

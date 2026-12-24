@@ -284,8 +284,25 @@ export const MessagesScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
                             <Text style={styles.partner} numberOfLines={1}>{partner}</Text>
                             <Text style={styles.time}>{th.time}</Text>
                           </View>
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                             <StatusPill label={th.orderNo} variant="primary" />
+                            <Pressable
+                              style={styles.jumpOrderPill}
+                              onPress={(e) => {
+                                e.stopPropagation?.();
+                                if (th.category === 'finance' && RBAC.canAccessDocuments(role)) {
+                                  navigation.navigate('Documents', { orderNo: th.orderNo, openChecklist: true });
+                                } else {
+                                  navigation.navigate('OrderDetail', { orderNo: th.orderNo });
+                                }
+                              }}
+                            >
+                              <Text style={styles.jumpOrderText}>
+                                {th.category === 'finance' && RBAC.canAccessDocuments(role)
+                                  ? isZh ? '去清关清单 →' : 'К док. →'
+                                  : isZh ? '查看订单 →' : 'К заказу →'}
+                              </Text>
+                            </Pressable>
                           </View>
                           <Text style={styles.preview} numberOfLines={2}>
                             {isZh ? th.lastMsgZh : th.lastMsgRu}
@@ -439,6 +456,15 @@ const styles = StyleSheet.create({
   partner: { fontSize: 14.5, fontWeight: '800', color: THEME.colors.text, flex: 1 },
   time: { fontSize: 11.5, color: THEME.colors.textMuted },
   preview: { fontSize: 12.5, color: THEME.colors.textSecondary, lineHeight: 18 },
+  jumpOrderPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: THEME.colors.highlightBg,
+    borderWidth: 1,
+    borderColor: THEME.colors.highlightBorder,
+  },
+  jumpOrderText: { fontSize: 11, fontWeight: '700', color: THEME.colors.primary },
 
   emptyCard: {
     backgroundColor: THEME.colors.surface,
