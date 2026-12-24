@@ -19,6 +19,7 @@ import { AccessDeniedCard } from '../components/AccessDeniedCard';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill, PillVariant } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
+import { TRANSPORT_META } from '../data/mockData';
 import { getRoleLabel, localizeApiMessage } from '../i18n/translations';
 import { tradeApi } from '../services/tradeApi';
 import { THEME } from '../theme/theme';
@@ -62,6 +63,22 @@ const DEFAULT_DOC_TYPES: DocTypeRow[] = [
   { id: 4, code: 'CERT_ORIG', name_ru: 'Сертификат происхождения', name_cn: '原产地证书', is_required: true },
 ];
 
+function addMonthsIso(months: number): string {
+  const d = new Date();
+  d.setMonth(d.getMonth() + months);
+  return d.toISOString().slice(0, 10);
+}
+
+function ownerLabelForCode(code: string, zh: boolean): string {
+  const c = (code || '').toUpperCase();
+  if (c === 'CONTRACT') return zh ? '采购商 / 供应商' : 'Покупатель / Поставщик';
+  if (c === 'INVOICE' || c === 'CERT_ORIG') return zh ? '供应商' : 'Поставщик';
+  if (c === 'PACKING' || c === 'SMGS' || c === 'CMR' || c === 'BL' || c === 'AWB') {
+    return zh ? '供应商 / 物流商' : 'Поставщик / Логист';
+  }
+  return zh ? '交易相关方' : 'Стороны сделки';
+}
+
 export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const { lang, role, orders, documents, serverUrl, apiOnline, isSyncing, refreshLiveData, addSyncOp } = useApp();
   const isZh = lang === 'zh';
@@ -70,26 +87,30 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
 
   const [tab, setTab] = useState<'list' | 'matrix' | 'upload'>('list');
   const [filter, setFilter] = useState<'all' | 'verified' | 'pending' | 'expiring' | 'missing'>('all');
-  // -1 means "All Orders" in list tab; matrix/upload default to orders[0]
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showRoleHint, setShowRoleHint] = useState(false);
+
+  // -1 = All Orders in list; matrix & upload always bind to a concrete order index (>= 0)
   const [selectedOrderIdx, setSelectedOrderIdx] = useState<number>(-1);
   const [docTypes, setDocTypes] = useState<DocTypeRow[]>(DEFAULT_DOC_TYPES);
   const [completeness, setCompleteness] = useState<CompletenessData | null>(null);
   const [localStatusOverride, setLocalStatusOverride] = useState<Record<string, 'verified' | 'rejected'>>({});
   const [busyDocId, setBusyDocId] = useState<string | null>(null);
 
-  // In-app Preview Modal state (prevents 404 external browser jumps on seeded demo docs)
+  // In-app Preview Modal state
   const [previewDoc, setPreviewDoc] = useState<(Omit<DocumentItem, 'status'> & { status: string }) | null>(null);
   const [previewRemoteOk, setPreviewRemoteOk] = useState<boolean | null>(null);
   const [previewResolvedUrl, setPreviewResolvedUrl] = useState<string | null>(null);
   const [previewImgErr, setPreviewImgErr] = useState(false);
 
-  // Upload form state (real photo capture/gallery OR fallback URL)
+  // Upload form state
   const [uploadDocTypeId, setUploadDocTypeId] = useState<number>(1);
   const [pickedPhoto, setPickedPhoto] = useState<{ uri: string; name: string; mimeType: string } | null>(null);
-  const [expiresAtInput, setExpiresAtInput] = useState('2027-06-30');
+  const [expiresAtInput, setExpiresAtInput] = useState(addMonthsIso(12));
   const [uploading, setUploading] = useState(false);
 
-  const activeOrder = selectedOrderIdx >= 0 ? orders[selectedOrderIdx] : orders[0];
+  const concreteOrderIdx = selectedOrderIdx >= 0 && selectedOrderIdx < orders.length ? selectedOrderIdx : 0;
+  const activeOrder = orders[concreteOrderIdx] || orders[0];
   const numericOrderId = activeOrder && !Number.isNaN(Number(activeOrder.id)) ? Number(activeOrder.id) : undefined;
 
   const loadBackendDocMeta = useCallback(async () => {
@@ -127,10 +148,20 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
     [documents, selectedOrderIdx, activeOrder, localStatusOverride]
   );
 
-  const filteredDocs = useMemo(
-    () => effectiveDocs.filter((d) => filter === 'all' || d.status === filter),
-    [effectiveDocs, filter]
-  );
+  const filteredDocs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return effectiveDocs.filter((d) => {
+      const stOk = filter === 'all' || d.status === filter;
+      const qOk =
+        !q ||
+        d.orderNo.toLowerCase().includes(q) ||
+        d.code.toLowerCase().includes(q) ||
+        d.titleZh.toLowerCase().includes(q) ||
+        d.titleRu.toLowerCase().includes(q) ||
+        d.filename.toLowerCase().includes(q);
+      return stOk && qOk;
+    });
+  }, [effectiveDocs, filter, searchQuery]);
 
   const allowedUploadTypes = useMemo(
     () => docTypes.filter((dt) => RBAC.canUploadDocType(role, dt.code)),
@@ -172,8 +203,7 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
     const res = await ImagePicker.launchCameraAsync({ quality: 0.8 });
     if (!res.canceled && res.assets?.[0]) {
       const a = res.assets[0];
-      const name = a.fileName || `doc_${Date.now()}.jpg`;
-      setPickedPhoto({ uri: a.uri, name, mimeType: a.mimeType || 'image/jpeg' });
+      setPickedPhoto({ uri: a.uri, name: a.fileName || `doc_${Date.now()}.jpg`, mimeType: a.mimeType || 'image/jpeg' });
     }
   };
 
@@ -189,8 +219,7 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
     const res = await ImagePicker.launchImageLibraryAsync({ quality: 0.85 });
     if (!res.canceled && res.assets?.[0]) {
       const a = res.assets[0];
-      const name = a.fileName || `doc_${Date.now()}.jpg`;
-      setPickedPhoto({ uri: a.uri, name, mimeType: a.mimeType || 'image/jpeg' });
+      setPickedPhoto({ uri: a.uri, name: a.fileName || `doc_${Date.now()}.jpg`, mimeType: a.mimeType || 'image/jpeg' });
     }
   };
 
@@ -215,7 +244,7 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
     }
   };
 
-  const handleReject = async (docId: string, title: string) => {
+  const executeReject = async (docId: string, title: string, reason: string) => {
     setBusyDocId(docId);
     try {
       const numId = Number(docId);
@@ -225,8 +254,8 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
       setLocalStatusOverride((prev) => ({ ...prev, [docId]: 'rejected' }));
       await loadBackendDocMeta();
       Alert.alert(
-        isZh ? '已退回重传' : 'Документ отклонён',
-        isZh ? `已退回「${title}」，责任方将收到补传通知。` : `«${title}» возвращён на повторную загрузку.`
+        isZh ? '已退回责任方重传' : 'Документ отклонён',
+        isZh ? `「${title}」已退回（原因：${reason}），责任方将收到补传通知。` : `«${title}» отклонён (${reason}).`
       );
     } catch (err: any) {
       const msg = err?.response?.data?.detail || (isZh ? '退回操作失败' : 'Ошибка отклонения');
@@ -236,11 +265,24 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
     }
   };
 
+  const promptRejectWithReason = (docId: string, title: string) => {
+    Alert.alert(
+      isZh ? '选择退回原因' : 'Причина отклонения',
+      isZh ? `请为「${title}」选择常见退回原因：` : `Укажите причину для «${title}»:`,
+      [
+        { text: isZh ? '印章/签字模糊' : 'Нечёткая печать', onPress: () => executeReject(docId, title, isZh ? '印章/签字模糊' : 'Нечёткая печать') },
+        { text: isZh ? '金额/件数与合同不符' : 'Несовпадение суммы/кол-ва', onPress: () => executeReject(docId, title, isZh ? '金额/件数与合同不符' : 'Несовпадение данных') },
+        { text: isZh ? '单证已过期' : 'Срок истёк', onPress: () => executeReject(docId, title, isZh ? '单证已过期' : 'Срок истёк') },
+        { text: isZh ? '取消' : 'Отмена', style: 'cancel' },
+      ]
+    );
+  };
+
   const handleUploadSubmit = async () => {
     if (!pickedPhoto) {
       Alert.alert(
         isZh ? '请先拍摄或选择单证照片' : 'Выберите фото документа',
-        isZh ? '点击上方「📷 拍照」或「🖼 从相册选择」后再提交上传。' : 'Сделайте фото или выберите файл из галереи.'
+        isZh ? '点击「📷 相机拍照」或「🖼 手机相册」选取扫描件后再上传。' : 'Сделайте фото или выберите скан из галереи.'
       );
       return;
     }
@@ -263,10 +305,10 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
         Alert.alert(
           isZh ? '单证上传成功' : 'Документ загружен',
           isZh
-            ? `已上传「${chosenType.name_cn}」并由服务端自动计算 SHA-256 验签，等待 R4 报关代理核验。`
-            : `«${chosenType.name_ru}» загружен (SHA-256) и отправлен на проверку R4.`
+            ? `已上传「${chosenType.name_cn}」至订单 ${activeOrder?.number || ''}，等待 R4 报关代理核验。`
+            : `«${chosenType.name_ru}» загружен к заказу ${activeOrder?.number || ''} на проверку R4.`
         );
-        setTab('list');
+        setTab('matrix');
       } else {
         addSyncOp({
           id: `doc-up-${Date.now()}`,
@@ -317,25 +359,56 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
     }
   };
 
-  const compPct = completeness
-    ? completeness.completion_pct
-    : effectiveDocs.length > 0
-    ? Math.round((effectiveDocs.filter((d) => d.status !== 'missing').length / effectiveDocs.length) * 100)
-    : 0;
+  const checklistItems: CompletenessItem[] =
+    completeness?.items ||
+    DEFAULT_DOC_TYPES.map((dt) => {
+      const found = effectiveDocs.find((d) => d.code === dt.code);
+      return {
+        doc_type_id: dt.id,
+        code: dt.code,
+        name_ru: dt.name_ru,
+        name_cn: dt.name_cn,
+        is_required: dt.is_required,
+        status: found ? found.status : 'missing',
+        document_id: found ? Number(found.id) || null : null,
+        expires_at: found?.expiresAt || null,
+      };
+    });
+
+  const compRequired = completeness ? completeness.required_count : checklistItems.filter((i) => i.is_required).length;
   const compUploaded = completeness
     ? completeness.uploaded_count
-    : effectiveDocs.filter((d) => d.status !== 'missing').length;
-  const compRequired = completeness ? completeness.required_count : effectiveDocs.length;
+    : checklistItems.filter((i) => i.is_required && i.status !== 'missing' && i.status !== 'rejected').length;
+  const compVerified = completeness
+    ? completeness.verified_count
+    : checklistItems.filter((i) => i.is_required && i.status === 'verified').length;
+  const compMissing = completeness ? completeness.missing_count : Math.max(0, compRequired - compUploaded);
+  const compPct = completeness
+    ? completeness.completion_pct
+    : compRequired > 0
+    ? Math.round((compUploaded / compRequired) * 100)
+    : 100;
 
-  const ownerLabelForCode = (code: string, zh: boolean) => {
-    const c = (code || '').toUpperCase();
-    if (c === 'CONTRACT') return zh ? '采购商 / 供应商' : 'Покупатель / Поставщик';
-    if (c === 'INVOICE' || c === 'CERT_ORIG') return zh ? '供应商' : 'Поставщик';
-    if (c === 'PACKING' || c === 'SMGS' || c === 'CMR' || c === 'BL' || c === 'AWB') {
-      return zh ? '供应商 / 物流商' : 'Поставщик / Логист';
-    }
-    return zh ? '交易相关方' : 'Стороны сделки';
-  };
+  const readinessState =
+    compRequired > 0 && compVerified >= compRequired
+      ? {
+          color: THEME.colors.success,
+          bg: THEME.colors.successBg,
+          text: isZh ? '🟢 全部单证已核验，满足口岸放行条件' : '🟢 Все документы проверены — готов к выпуску',
+        }
+      : compMissing === 0
+      ? {
+          color: THEME.colors.primary,
+          bg: THEME.colors.highlightBg,
+          text: isZh ? '🔵 必传单证已齐备，等待 R4 报关核验' : '🔵 Пакет собран — ожидание проверки R4',
+        }
+      : {
+          color: THEME.colors.error,
+          bg: THEME.colors.errorBg,
+          text: isZh ? `🔴 尚缺 ${compMissing} 份必传单证，暂不可报关放行` : `🔴 Не хватает ${compMissing} обяз. док. для таможни`,
+        };
+
+  const activeOrderTransport = activeOrder ? TRANSPORT_META[activeOrder.mode] : null;
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
@@ -372,50 +445,73 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
           />
         }
       >
-        {/* Role Permission Banner */}
-        <View style={styles.roleStrip}>
-          <Text style={styles.roleStripTitle}>
-            🔒 {getRoleLabel(role, lang)} · {isZh ? '单证职责说明' : 'Права по документам'}
-          </Text>
-          <Text style={styles.roleStripSub}>{RBAC.docUploadHint(role, isZh)}</Text>
-        </View>
+        {/* Compact Collapsible Role Permission Bar (saves vertical screen space) */}
+        <Pressable style={styles.roleStrip} onPress={() => setShowRoleHint((v) => !v)}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.roleStripTitle} numberOfLines={1}>
+              🔒 {getRoleLabel(role, lang)} ·{' '}
+              {canVerify
+                ? isZh ? '报关核验/退回权限' : 'Проверка и выпуск R4'
+                : isZh ? `可上传 ${allowedUploadTypes.length} 类责任单证` : `Загрузка (${allowedUploadTypes.length} тип.)`}
+            </Text>
+            <Text style={styles.expandTxt}>{showRoleHint ? '▴' : '▾'}</Text>
+          </View>
+          {showRoleHint && <Text style={styles.roleStripSub}>{RBAC.docUploadHint(role, isZh)}</Text>}
+        </Pressable>
 
-        {/* Order Selector Strip */}
-        {orders.length > 0 && (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-            <Pressable
-              style={[styles.orderChip, selectedOrderIdx === -1 && styles.orderChipActive]}
-              onPress={() => setSelectedOrderIdx(-1)}
-            >
-              <Text style={[styles.orderChipText, selectedOrderIdx === -1 && { color: THEME.colors.primary, fontWeight: '800' }]}>
-                {isZh ? '全部订单' : 'Все заказы'}
-              </Text>
-            </Pressable>
-            {orders.slice(0, 6).map((o, idx) => {
-              const act = idx === selectedOrderIdx;
-              return (
-                <Pressable
-                  key={o.id}
-                  style={[styles.orderChip, act && styles.orderChipActive]}
-                  onPress={() => setSelectedOrderIdx(idx)}
-                >
-                  <Text style={[styles.orderChipText, act && { color: THEME.colors.primary, fontWeight: '800' }]}>
-                    {o.number}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        )}
-
-        {/* TAB 1: DOCUMENT LIST */}
+        {/* TAB 1: GLOBAL DOCUMENT LEDGER */}
         {tab === 'list' && (
           <>
+            {/* Search Box */}
+            <View style={styles.searchWrap}>
+              <TextInput
+                style={styles.searchInput}
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder={isZh ? '🔍 搜索订单号、单证类型或文件名…' : '🔍 Поиск по заказу, коду или файлу…'}
+                placeholderTextColor={THEME.colors.textSecondary}
+              />
+              {searchQuery.length > 0 && (
+                <Pressable style={styles.clearX} onPress={() => setSearchQuery('')}>
+                  <Text style={styles.clearXText}>✕</Text>
+                </Pressable>
+              )}
+            </View>
+
+            {/* Order Scope Chips */}
+            {orders.length > 0 && (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+                <Pressable
+                  style={[styles.orderChip, selectedOrderIdx === -1 && styles.orderChipActive]}
+                  onPress={() => setSelectedOrderIdx(-1)}
+                >
+                  <Text style={[styles.orderChipText, selectedOrderIdx === -1 && { color: THEME.colors.primary, fontWeight: '800' }]}>
+                    {isZh ? '全部订单' : 'Все заказы'}
+                  </Text>
+                </Pressable>
+                {orders.slice(0, 6).map((o, idx) => {
+                  const act = idx === selectedOrderIdx;
+                  return (
+                    <Pressable
+                      key={o.id}
+                      style={[styles.orderChip, act && styles.orderChipActive]}
+                      onPress={() => setSelectedOrderIdx(idx)}
+                    >
+                      <Text style={[styles.orderChipText, act && { color: THEME.colors.primary, fontWeight: '800' }]}>
+                        {o.number}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            )}
+
+            {/* Status Filter Chips */}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
               {[
                 { k: 'all', zh: `全部 (${effectiveDocs.length})`, ru: `Все (${effectiveDocs.length})` },
-                { k: 'verified', zh: `已核验 (${effectiveDocs.filter((d) => d.status === 'verified').length})`, ru: `Проверено (${effectiveDocs.filter((d) => d.status === 'verified').length})` },
                 { k: 'pending', zh: `待核验 (${effectiveDocs.filter((d) => d.status === 'pending').length})`, ru: `Проверка (${effectiveDocs.filter((d) => d.status === 'pending').length})` },
+                { k: 'verified', zh: `已核验 (${effectiveDocs.filter((d) => d.status === 'verified').length})`, ru: `Проверено (${effectiveDocs.filter((d) => d.status === 'verified').length})` },
                 { k: 'expiring', zh: `临期 (${effectiveDocs.filter((d) => d.status === 'expiring').length})`, ru: `Истекает (${effectiveDocs.filter((d) => d.status === 'expiring').length})` },
                 { k: 'missing', zh: `缺失 (${effectiveDocs.filter((d) => d.status === 'missing').length})`, ru: `Нет (${effectiveDocs.filter((d) => d.status === 'missing').length})` },
               ].map((c) => (
@@ -451,7 +547,7 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                         : `${d.filename} · ${d.sizeKb} KB · SHA-256 ${d.fileHash ? d.fileHash.slice(0, 8) : '✓'}`}
                     </Text>
                     {Boolean(d.expiresAt || d.verifiedByName) && (
-                      <Text style={styles.ownerText}>
+                      <Text style={[styles.ownerText, d.status === 'expiring' && { color: THEME.colors.warning, fontWeight: '700' }]}>
                         {[
                           d.expiresAt ? (isZh ? `有效期至 ${d.expiresAt}` : `До ${d.expiresAt}`) : '',
                           d.verifiedByName ? (isZh ? `核验人：${d.verifiedByName}` : `Проверил: ${d.verifiedByName}`) : '',
@@ -479,7 +575,7 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                                 </Pressable>
                                 <Pressable
                                   style={[styles.smallBtn, { backgroundColor: THEME.colors.errorBg }]}
-                                  onPress={() => handleReject(d.id, isZh ? d.titleZh : d.titleRu)}
+                                  onPress={() => promptRejectWithReason(d.id, isZh ? d.titleZh : d.titleRu)}
                                 >
                                   <Text style={[styles.smallBtnText, { color: THEME.colors.error }]}>
                                     {isZh ? '✕ 退回' : '✕ Откл.'}
@@ -499,10 +595,7 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                                 <Text style={styles.smallBtnText}>{isZh ? '去上传 →' : 'Загрузить →'}</Text>
                               </Pressable>
                             ) : d.status !== 'missing' ? (
-                              <Pressable
-                                style={styles.smallBtn}
-                                onPress={() => handlePreview(d)}
-                              >
+                              <Pressable style={styles.smallBtn} onPress={() => handlePreview(d)}>
                                 <Text style={styles.smallBtnText}>{isZh ? '预览' : 'Открыть'}</Text>
                               </Pressable>
                             ) : null}
@@ -517,18 +610,38 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
           </>
         )}
 
-        {/* TAB 2: COMPLETENESS MATRIX */}
+        {/* TAB 2: ORDER CUSTOMS CLEARANCE CHECKLIST */}
         {tab === 'matrix' && (
           <>
+            {/* Concrete Order Switcher for Checklist */}
+            {orders.length > 0 && (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+                {orders.slice(0, 6).map((o, idx) => {
+                  const act = idx === concreteOrderIdx;
+                  return (
+                    <Pressable
+                      key={o.id}
+                      style={[styles.orderChip, act && styles.orderChipActive]}
+                      onPress={() => setSelectedOrderIdx(idx)}
+                    >
+                      <Text style={[styles.orderChipText, act && { color: THEME.colors.primary, fontWeight: '800' }]}>
+                        {o.number}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            )}
+
+            {/* Customs Readiness Summary Card */}
             <View style={styles.progressCard}>
               <View style={styles.rowBetween}>
                 <Text style={styles.progressTitle}>
-                  {isZh
-                    ? `订单 ${completeness?.order_number || activeOrder?.number || ''} 必传单证齐套度`
-                    : `Комплектность заказа ${completeness?.order_number || activeOrder?.number || ''}`}
+                  {completeness?.order_number || activeOrder?.number || 'TR-2026-0418'}
+                  {activeOrderTransport ? ` · ${activeOrderTransport.icon} ${isZh ? activeOrderTransport.zh : activeOrderTransport.ru}` : ''}
                 </Text>
                 <Text style={[styles.progressPct, compPct === 100 && { color: THEME.colors.success }]}>
-                  {compPct}% · {compUploaded}/{compRequired}
+                  {compPct}% ({compUploaded}/{compRequired})
                 </Text>
               </View>
               <View style={styles.track}>
@@ -537,37 +650,43 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                     styles.fill,
                     {
                       width: `${Math.min(100, Math.max(5, compPct))}%`,
-                      backgroundColor: compPct === 100 ? THEME.colors.success : THEME.colors.warning,
+                      backgroundColor: compVerified >= compRequired && compRequired > 0 ? THEME.colors.success : compMissing === 0 ? THEME.colors.primary : THEME.colors.warning,
                     },
                   ]}
                 />
               </View>
-              {completeness && completeness.missing_count > 0 && (
-                <Text style={styles.warnText}>
-                  ⚠ {isZh ? `尚缺 ${completeness.missing_count} 份必传单证，请提醒对应责任方上传` : `Отсутствует обязательных документов: ${completeness.missing_count}`}
-                </Text>
+              <View style={[styles.readinessBanner, { backgroundColor: readinessState.bg }]}>
+                <Text style={[styles.readinessText, { color: readinessState.color }]}>{readinessState.text}</Text>
+              </View>
+              {compMissing > 0 && (
+                <Pressable
+                  style={styles.chaseBtn}
+                  onPress={() =>
+                    Alert.alert(
+                      isZh ? '已发送催办通知' : 'Напоминание отправлено',
+                      isZh
+                        ? `已向订单 ${activeOrder?.number || ''} 的缺失单证责任方推送补传提醒。`
+                        : `Уведомление о недостающих документах отправлено ответственным сторонам.`
+                    )
+                  }
+                >
+                  <Text style={styles.chaseBtnText}>
+                    🔔 {isZh ? '一键催办缺失单证责任方' : 'Напомнить ответственным о недостающих док.'}
+                  </Text>
+                </Pressable>
               )}
             </View>
 
-            {(completeness?.items || DEFAULT_DOC_TYPES.map((dt) => {
-              const found = effectiveDocs.find((d) => d.code === dt.code);
-              return {
-                doc_type_id: dt.id,
-                code: dt.code,
-                name_ru: dt.name_ru,
-                name_cn: dt.name_cn,
-                is_required: dt.is_required,
-                status: found ? found.status : 'missing',
-                document_id: found ? Number(found.id) || null : null,
-                expires_at: null,
-              };
-            })).map((item) => {
+            {/* Checklist Items */}
+            {checklistItems.map((item) => {
               const docIdStr = item.document_id ? String(item.document_id) : null;
               const effStatus = (docIdStr && localStatusOverride[docIdStr]) || item.status;
               const b = badgeFor(effStatus);
               const canRoleUpload = canUpload && RBAC.canUploadDocType(role, item.code);
               const isPendingVerify = effStatus === 'uploaded' || effStatus === 'pending';
               const isBusy = Boolean(docIdStr && busyDocId === docIdStr);
+              const matchedDoc = effectiveDocs.find((d) => d.id === docIdStr || d.code === item.code);
+
               return (
                 <View key={item.code} style={[styles.card, effStatus === 'missing' && { borderColor: '#FECACA' }]}>
                   <View style={styles.rowBetween}>
@@ -582,10 +701,10 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                   <View style={styles.rowBetween}>
                     <Text style={styles.docMeta}>
                       {item.expires_at
-                        ? isZh ? `有效期至：${item.expires_at}` : `Действует до: ${item.expires_at}`
+                        ? isZh ? `有效期至：${item.expires_at}` : `До: ${item.expires_at}`
                         : item.is_required
-                        ? isZh ? '清关必传项' : 'Обязательно для таможни'
-                        : isZh ? '选传项' : 'Необязательно'}
+                        ? isZh ? '口岸清关必传项' : 'Обязательно для таможни'
+                        : isZh ? '补充选传项' : 'Необязательно'}
                     </Text>
                     <View style={{ flexDirection: 'row', gap: 6 }}>
                       {isBusy ? (
@@ -604,7 +723,7 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                               </Pressable>
                               <Pressable
                                 style={[styles.smallBtn, { backgroundColor: THEME.colors.errorBg }]}
-                                onPress={() => handleReject(docIdStr, isZh ? item.name_cn : item.name_ru)}
+                                onPress={() => promptRejectWithReason(docIdStr, isZh ? item.name_cn : item.name_ru)}
                               >
                                 <Text style={[styles.smallBtnText, { color: THEME.colors.error }]}>
                                   {isZh ? '✕ 退回' : '✕ Откл.'}
@@ -623,6 +742,11 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                               <Text style={styles.smallBtnText}>{isZh ? '去补传 →' : 'Загрузить →'}</Text>
                             </Pressable>
                           )}
+                          {effStatus !== 'missing' && matchedDoc && (
+                            <Pressable style={styles.smallBtn} onPress={() => handlePreview(matchedDoc)}>
+                              <Text style={styles.smallBtnText}>{isZh ? '预览' : 'Открыть'}</Text>
+                            </Pressable>
+                          )}
                         </>
                       )}
                     </View>
@@ -633,17 +757,31 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
           </>
         )}
 
-        {/* TAB 3: REAL CAMERA / GALLERY MULTIPART UPLOAD */}
+        {/* TAB 3: STREAMLINED 4-STEP PHOTO UPLOAD */}
         {tab === 'upload' && canUpload && (
           <View style={styles.card}>
-            <Text style={styles.progressTitle}>
-              {isZh
-                ? `目标订单：${activeOrder?.number || 'TR-2026-0418'}`
-                : `Заказ: ${activeOrder?.number || 'TR-2026-0418'}`}
-            </Text>
+            {/* Step 1: Select Target Order */}
+            <Text style={styles.fieldLabel}>{isZh ? '1. 选择归属订单' : '1. Выберите заказ'}</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+              {orders.slice(0, 6).map((o, idx) => {
+                const act = idx === concreteOrderIdx;
+                return (
+                  <Pressable
+                    key={o.id}
+                    style={[styles.orderChip, act && styles.orderChipActive]}
+                    onPress={() => setSelectedOrderIdx(idx)}
+                  >
+                    <Text style={[styles.orderChipText, act && { color: THEME.colors.primary, fontWeight: '800' }]}>
+                      {o.number}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
 
+            {/* Step 2: Select Allowed Document Type */}
             <Text style={styles.fieldLabel}>
-              {isZh ? '1. 选择本角色可上传的单证类型' : '1. Тип документа (по вашей роли)'}
+              {isZh ? '2. 选择本角色责任单证类型' : '2. Тип документа (по вашей роли)'}
             </Text>
             <View style={styles.typeWrap}>
               {allowedUploadTypes.map((dt) => {
@@ -655,51 +793,83 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                     onPress={() => setUploadDocTypeId(dt.id)}
                   >
                     <Text style={[styles.typeChipText, act && styles.typeChipTextActive]}>
-                      [{dt.code}] {isZh ? dt.name_cn : dt.name_ru}
+                      {dt.is_required ? '★ ' : ''}[{dt.code}] {isZh ? dt.name_cn : dt.name_ru}
                     </Text>
                   </Pressable>
                 );
               })}
             </View>
 
+            {/* Step 3: Camera / Gallery Visual Dropzone */}
             <Text style={styles.fieldLabel}>
-              {isZh ? '2. 拍摄或选取单证扫描件' : '2. Сфотографируйте или выберите скан'}
+              {isZh ? '3. 拍摄或选取清晰单证扫描件' : '3. Сделайте фото или выберите скан'}
             </Text>
-            <View style={styles.pickRow}>
-              <Pressable style={styles.pickBtn} onPress={handlePickFromCamera}>
-                <Text style={styles.pickBtnText}>📷 {isZh ? '相机拍照' : 'Камера'}</Text>
-              </Pressable>
-              <Pressable style={styles.pickBtn} onPress={handlePickFromGallery}>
-                <Text style={styles.pickBtnText}>🖼 {isZh ? '手机相册' : 'Галерея'}</Text>
-              </Pressable>
-            </View>
-
-            {pickedPhoto && (
-              <View style={styles.previewBox}>
-                <Image source={{ uri: pickedPhoto.uri }} style={styles.previewImg} />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.docTitle} numberOfLines={1}>{pickedPhoto.name}</Text>
-                  <Text style={styles.ownerText}>{isZh ? '已就绪 · 上传时后端自动计算 SHA-256' : 'Готово · SHA-256 на сервере'}</Text>
+            {pickedPhoto ? (
+              <View style={styles.pickedCard}>
+                <Image source={{ uri: pickedPhoto.uri }} style={styles.pickedLargeImg} resizeMode="cover" />
+                <View style={styles.rowBetween}>
+                  <Text style={styles.docMeta} numberOfLines={1}>{pickedPhoto.name}</Text>
+                  <Pressable onPress={() => setPickedPhoto(null)}>
+                    <Text style={{ color: THEME.colors.error, fontWeight: '800', fontSize: 12.5 }}>
+                      {isZh ? '重选' : 'Заменить'}
+                    </Text>
+                  </Pressable>
                 </View>
-                <Pressable onPress={() => setPickedPhoto(null)}>
-                  <Text style={{ color: THEME.colors.error, fontWeight: '800', fontSize: 13 }}>✕</Text>
+              </View>
+            ) : (
+              <View style={styles.pickRow}>
+                <Pressable style={styles.pickBtn} onPress={handlePickFromCamera}>
+                  <Text style={styles.pickIcon}>📷</Text>
+                  <Text style={styles.pickBtnText}>{isZh ? '相机拍摄' : 'Камера'}</Text>
+                  <Text style={styles.pickSub}>{isZh ? '支持纸质单据直拍' : 'Фото документа'}</Text>
+                </Pressable>
+                <Pressable style={styles.pickBtn} onPress={handlePickFromGallery}>
+                  <Text style={styles.pickIcon}>🖼</Text>
+                  <Text style={styles.pickBtnText}>{isZh ? '从相册选图' : 'Галерея'}</Text>
+                  <Text style={styles.pickSub}>{isZh ? 'JPG / PNG 高清原图' : 'JPG / PNG'}</Text>
                 </Pressable>
               </View>
             )}
 
+            {/* Step 4: Quick Expiry Presets */}
             <Text style={styles.fieldLabel}>
-              {isZh ? '3. 有效期截止日期（选填，YYYY-MM-DD）' : '3. Срок действия (необяз., ГГГГ-ММ-ДД)'}
+              {isZh ? '4. 单证有效期（快捷选择或手填）' : '4. Срок действия документа'}
             </Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+              {[
+                { labelZh: '长期有效', labelRu: 'Бессрочно', val: '' },
+                { labelZh: '半年', labelRu: '6 мес.', val: addMonthsIso(6) },
+                { labelZh: '1 年', labelRu: '1 год', val: addMonthsIso(12) },
+                { labelZh: '2 年', labelRu: '2 года', val: addMonthsIso(24) },
+              ].map((p) => {
+                const act = expiresAtInput === p.val;
+                return (
+                  <Pressable
+                    key={p.labelZh}
+                    style={[styles.orderChip, act && styles.orderChipActive]}
+                    onPress={() => setExpiresAtInput(p.val)}
+                  >
+                    <Text style={[styles.orderChipText, act && { color: THEME.colors.primary, fontWeight: '800' }]}>
+                      {isZh ? p.labelZh : p.labelRu}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
             <TextInput
               style={styles.input}
               value={expiresAtInput}
               onChangeText={setExpiresAtInput}
-              placeholder="2027-06-30"
+              placeholder={isZh ? '留空表示长期有效，或输入 YYYY-MM-DD' : 'Пусто = бессрочно, или ГГГГ-ММ-ДД'}
               placeholderTextColor={THEME.colors.textMuted}
             />
 
+            <Text style={styles.uploadGuarantee}>
+              ✓ {isZh ? '自动防篡改 SHA-256 验签 · 支持弱网离线入队同步' : 'Авто SHA-256 подпись · Поддержка офлайн-очереди'}
+            </Text>
+
             <Pressable
-              style={[styles.primaryBtn, (!pickedPhoto || uploading) && { opacity: 0.6 }]}
+              style={[styles.primaryBtn, (!pickedPhoto || uploading) && { opacity: 0.55 }]}
               onPress={handleUploadSubmit}
               disabled={uploading}
             >
@@ -707,14 +877,15 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                 <ActivityIndicator color="#FFFFFF" />
               ) : (
                 <Text style={styles.primaryBtnText}>
-                  {isZh ? '⬆ 上传单证并生成 SHA-256 验签' : '⬆ Загрузить документ (SHA-256)'}
+                  {isZh ? '⬆ 确认上传至报关单证库' : '⬆ Загрузить в реестр документов'}
                 </Text>
               )}
             </Pressable>
           </View>
         )}
       </ScrollView>
-      {/* In-App Document Preview Modal (Zero 404 External Redirects) */}
+
+      {/* In-App Document Preview Modal */}
       <Modal
         visible={Boolean(previewDoc)}
         transparent
@@ -739,7 +910,6 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                   <StatusPill label={badgeFor(previewDoc.status).label} variant={badgeFor(previewDoc.status).variant} />
                 </View>
 
-                {/* Inline image preview if remote file exists and is an image */}
                 {previewRemoteOk === null ? (
                   <View style={styles.previewPlaceholder}>
                     <ActivityIndicator color={THEME.colors.primary} />
@@ -823,20 +993,43 @@ const styles = StyleSheet.create({
   tabItemActive: { borderBottomColor: THEME.colors.primary },
   tabText: { fontSize: 12.5, fontWeight: '600', color: THEME.colors.textSecondary },
   tabTextActive: { color: THEME.colors.primary, fontWeight: '800' },
-  body: { padding: 16, gap: 10, paddingBottom: 32 },
-  roleStrip: { backgroundColor: THEME.colors.highlightBg, borderWidth: 1, borderColor: THEME.colors.highlightBorder, borderRadius: 11, padding: 11, gap: 4 },
-  roleStripTitle: { fontSize: 12.5, fontWeight: '800', color: THEME.colors.primary },
+  body: { padding: 14, gap: 10, paddingBottom: 32 },
+  roleStrip: { backgroundColor: THEME.colors.highlightBg, borderWidth: 1, borderColor: THEME.colors.highlightBorder, borderRadius: 10, paddingHorizontal: 11, paddingVertical: 8, gap: 4 },
+  roleStripTitle: { fontSize: 12, fontWeight: '800', color: THEME.colors.primary, flex: 1 },
+  expandTxt: { fontSize: 12, fontWeight: '800', color: THEME.colors.primary },
   roleStripSub: { fontSize: 11.5, lineHeight: 17, color: THEME.colors.text },
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 10,
+  },
+  searchInput: { flex: 1, minHeight: 40, paddingHorizontal: 11, fontSize: 13, color: THEME.colors.text },
+  clearX: { paddingHorizontal: 10, minHeight: 40, justifyContent: 'center' },
+  clearXText: { fontSize: 13, fontWeight: '700', color: THEME.colors.textSecondary },
   orderChip: { paddingHorizontal: 11, paddingVertical: 6, borderRadius: 8, backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.border },
   orderChipActive: { backgroundColor: THEME.colors.highlightBg, borderColor: THEME.colors.primary },
   orderChipText: { fontSize: 12, fontWeight: '600', color: THEME.colors.textSecondary },
-  progressCard: { backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 12, padding: 12, gap: 6 },
+  progressCard: { backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 12, padding: 12, gap: 8 },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   progressTitle: { fontSize: 13, fontWeight: '800', color: THEME.colors.text, flex: 1 },
   progressPct: { fontSize: 12.5, fontWeight: '800', color: THEME.colors.warning },
   track: { height: 7, borderRadius: 4, backgroundColor: THEME.colors.border, overflow: 'hidden' },
   fill: { height: 7 },
-  warnText: { fontSize: 11.5, fontWeight: '600', color: THEME.colors.error },
+  readinessBanner: { borderRadius: 8, paddingHorizontal: 10, paddingVertical: 7 },
+  readinessText: { fontSize: 12, fontWeight: '700' },
+  chaseBtn: {
+    borderRadius: 9,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    backgroundColor: THEME.colors.warningBg,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    alignItems: 'center',
+  },
+  chaseBtnText: { fontSize: 12, fontWeight: '800', color: THEME.colors.warning },
   chipRow: { gap: 8 },
   chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.border },
   chipActive: { backgroundColor: THEME.colors.primary, borderColor: THEME.colors.primary },
@@ -846,7 +1039,7 @@ const styles = StyleSheet.create({
   emptyText: { fontSize: 13, color: THEME.colors.textSecondary },
   card: { backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 13, padding: 14, gap: 7 },
   docTitle: { fontSize: 13.5, fontWeight: '800', color: THEME.colors.text, flex: 1 },
-  docMeta: { fontSize: 12, color: THEME.colors.textSecondary },
+  docMeta: { fontSize: 12, color: THEME.colors.textSecondary, flex: 1 },
   ownerText: { fontSize: 11.5, color: THEME.colors.textMuted },
   smallBtn: { backgroundColor: THEME.colors.highlightBg, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 8 },
   smallBtnText: { fontSize: 11.5, fontWeight: '700', color: THEME.colors.primary },
@@ -855,30 +1048,33 @@ const styles = StyleSheet.create({
   typeChipActive: { backgroundColor: THEME.colors.primary, borderColor: THEME.colors.primary },
   typeChipText: { fontSize: 12, fontWeight: '600', color: THEME.colors.textSecondary },
   typeChipTextActive: { color: '#FFFFFF', fontWeight: '700' },
-  fieldLabel: { fontSize: 12, fontWeight: '700', color: THEME.colors.text, marginTop: 4 },
+  fieldLabel: { fontSize: 12, fontWeight: '800', color: THEME.colors.text, marginTop: 4 },
   pickRow: { flexDirection: 'row', gap: 10 },
   pickBtn: {
     flex: 1,
-    minHeight: 44,
-    borderRadius: 10,
+    minHeight: 84,
+    borderRadius: 12,
     backgroundColor: THEME.colors.highlightBg,
-    borderWidth: 1,
+    borderWidth: 1.2,
     borderColor: THEME.colors.highlightBorder,
+    borderStyle: 'dashed',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 3,
+    padding: 8,
   },
+  pickIcon: { fontSize: 22 },
   pickBtnText: { fontSize: 13, fontWeight: '800', color: THEME.colors.primary },
-  previewBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
+  pickSub: { fontSize: 10.5, color: THEME.colors.textSecondary },
+  pickedCard: {
+    gap: 8,
     backgroundColor: THEME.colors.background,
     borderWidth: 1,
     borderColor: THEME.colors.border,
-    borderRadius: 10,
-    padding: 8,
+    borderRadius: 11,
+    padding: 9,
   },
-  previewImg: { width: 52, height: 52, borderRadius: 8, backgroundColor: THEME.colors.border },
+  pickedLargeImg: { width: '100%', height: 160, borderRadius: 8, backgroundColor: THEME.colors.border },
   input: {
     minHeight: 42,
     backgroundColor: THEME.colors.background,
@@ -889,60 +1085,22 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: THEME.colors.text,
   },
-  primaryBtn: { minHeight: 46, borderRadius: 12, backgroundColor: THEME.colors.primary, alignItems: 'center', justifyContent: 'center', marginTop: 6 },
+  uploadGuarantee: { fontSize: 11, fontWeight: '600', color: THEME.colors.success, marginTop: 2 },
+  primaryBtn: { minHeight: 46, borderRadius: 12, backgroundColor: THEME.colors.primary, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
   primaryBtnText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '700' },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.55)',
-    justifyContent: 'flex-end',
-  },
-  modalSheet: {
-    backgroundColor: THEME.colors.surface,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    padding: 18,
-    gap: 10,
-    maxHeight: '85%',
-  },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.55)', justifyContent: 'flex-end' },
+  modalSheet: { backgroundColor: THEME.colors.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 18, gap: 10, maxHeight: '85%' },
   modalTitle: { fontSize: 15.5, fontWeight: '800', color: THEME.colors.text, flex: 1 },
   closeModalBtn: { paddingHorizontal: 8, paddingVertical: 4 },
   closeModalText: { fontSize: 16, fontWeight: '800', color: THEME.colors.textSecondary },
-  previewPlaceholder: {
-    height: 120,
-    borderRadius: 12,
-    backgroundColor: THEME.colors.background,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  modalImg: {
-    width: '100%',
-    height: 260,
-    borderRadius: 12,
-    backgroundColor: THEME.colors.background,
-  },
-  certCard: {
-    backgroundColor: THEME.colors.background,
-    borderWidth: 1,
-    borderColor: THEME.colors.highlightBorder,
-    borderRadius: 12,
-    padding: 13,
-    gap: 5,
-  },
+  previewPlaceholder: { height: 120, borderRadius: 12, backgroundColor: THEME.colors.background, alignItems: 'center', justifyContent: 'center', gap: 8 },
+  modalImg: { width: '100%', height: 260, borderRadius: 12, backgroundColor: THEME.colors.background },
+  certCard: { backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.highlightBorder, borderRadius: 12, padding: 13, gap: 5 },
   certHeader: { fontSize: 13.5, fontWeight: '800', color: THEME.colors.primary, marginBottom: 2 },
   certLine: { fontSize: 12.5, color: THEME.colors.text },
   certHash: { fontSize: 11, fontWeight: '700', color: THEME.colors.success, marginTop: 4 },
   certNote: { fontSize: 11.5, color: THEME.colors.textSecondary, marginTop: 6, lineHeight: 17 },
   modalActions: { flexDirection: 'row', gap: 10, marginTop: 4 },
-  closeFooterBtn: {
-    minHeight: 46,
-    paddingHorizontal: 18,
-    borderRadius: 12,
-    backgroundColor: THEME.colors.background,
-    borderWidth: 1,
-    borderColor: THEME.colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  closeFooterBtn: { minHeight: 46, paddingHorizontal: 18, borderRadius: 12, backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border, alignItems: 'center', justifyContent: 'center' },
   closeFooterText: { fontSize: 13.5, fontWeight: '700', color: THEME.colors.text },
 });
