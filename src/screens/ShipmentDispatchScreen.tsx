@@ -106,7 +106,7 @@ export const ShipmentDispatchScreen: React.FC<{ navigation: any }> = ({ navigati
                   {tm.icon} {isZh ? tm.zh : tm.ru}
                 </Text>
                 <Text style={styles.modeSub}>
-                  {isZh ? `${tm.docCode} 运单 · ${tm.daysZh}` : `${tm.docCode} · ${tm.daysRu}`}
+                  {isZh ? `${tm.docLabelZh} · ${tm.daysZh}` : `${tm.docLabelRu} · ${tm.daysRu}`}
                 </Text>
               </Pressable>
             );

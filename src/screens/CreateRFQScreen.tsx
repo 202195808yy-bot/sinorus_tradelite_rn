@@ -163,7 +163,7 @@ export const CreateRFQScreen: React.FC<{ navigation: any }> = ({ navigation }) =
           </View>
           <View style={styles.infoBox}>
             <Text style={styles.infoTitle}>
-              ℹ {incoterms} · {isZh ? termInfo.shortZh : termInfo.shortRu}（{isZh ? `需 ${TRANSPORT_META[mode].docCode} 运单` : TRANSPORT_META[mode].docCode}）
+              ℹ {incoterms} · {isZh ? termInfo.shortZh : termInfo.shortRu}（{isZh ? `需 ${TRANSPORT_META[mode].docLabelZh}` : TRANSPORT_META[mode].docLabelRu}）
             </Text>
             <Text style={styles.infoText}>{isZh ? termInfo.descZh : termInfo.descRu}</Text>
           </View>

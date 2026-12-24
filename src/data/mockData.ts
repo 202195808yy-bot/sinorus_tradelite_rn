@@ -34,12 +34,23 @@ export const FX_RATES = {
 
 export const TRANSPORT_META: Record<
   TransportMode,
-  { icon: string; zh: string; ru: string; docCode: string; daysZh: string; daysRu: string; vehicleZh: string; vehicleRu: string }
+  {
+    icon: string;
+    zh: string;
+    ru: string;
+    docCode: string;
+    docLabelZh: string;
+    docLabelRu: string;
+    daysZh: string;
+    daysRu: string;
+    vehicleZh: string;
+    vehicleRu: string;
+  }
 > = {
-  truck: { icon: '🚛', zh: '公路汽运', ru: 'Авто', docCode: 'CMR', daysZh: '8–14天', daysRu: '8–14 дн.', vehicleZh: '车牌号', vehicleRu: 'Госномер ТС' },
-  rail: { icon: '🚂', zh: '中俄铁路', ru: 'Ж/Д', docCode: 'SMGS', daysZh: '14–22天', daysRu: '14–22 дн.', vehicleZh: '集装箱/班列号', vehicleRu: 'Контейнер / Поезд' },
-  sea: { icon: '🚢', zh: '远东海运', ru: 'Море', docCode: 'B/L', daysZh: '20–35天', daysRu: '20–35 дн.', vehicleZh: '船名航次/柜号', vehicleRu: 'Судно / Контейнер' },
-  air: { icon: '✈️', zh: '跨境空运', ru: 'Авиа', docCode: 'AWB', daysZh: '2–5天', daysRu: '2–5 дн.', vehicleZh: '航班号/主单', vehicleRu: 'Рейс / Мастер AWB' },
+  truck: { icon: '🚛', zh: '公路汽运', ru: 'Авто', docCode: 'CMR', docLabelZh: 'CMR 国际公路运单', docLabelRu: 'CMR-накладная', daysZh: '8–14天', daysRu: '8–14 дн.', vehicleZh: '车牌号', vehicleRu: 'Госномер ТС' },
+  rail: { icon: '🚂', zh: '中俄铁路', ru: 'Ж/Д', docCode: 'SMGS', docLabelZh: 'SMGS 国际铁路联运单', docLabelRu: 'Накладная СМГС', daysZh: '14–22天', daysRu: '14–22 дн.', vehicleZh: '集装箱/班列号', vehicleRu: 'Контейнер / Поезд' },
+  sea: { icon: '🚢', zh: '远东海运', ru: 'Море', docCode: 'B/L', docLabelZh: 'B/L 海运提单', docLabelRu: 'Коносамент (B/L)', daysZh: '20–35天', daysRu: '20–35 дн.', vehicleZh: '船名航次/柜号', vehicleRu: 'Судно / Контейнер' },
+  air: { icon: '✈️', zh: '跨境空运', ru: 'Авиа', docCode: 'AWB', docLabelZh: 'AWB 航空运单', docLabelRu: 'Авианакладная AWB', daysZh: '2–5天', daysRu: '2–5 дн.', vehicleZh: '航班号/主单', vehicleRu: 'Рейс / Мастер AWB' },
 };
 
 export const CATEGORIES: CategoryItem[] = [
