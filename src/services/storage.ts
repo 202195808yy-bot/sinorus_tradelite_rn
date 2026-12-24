@@ -11,6 +11,7 @@ const KEYS = {
   BIOMETRIC_CREDS: 'sinorus_bio_creds',
   DONE_TODOS: 'sinorus_done_todos',
   CUSTOM_TODOS: 'sinorus_custom_todos',
+  READ_THREADS: 'sinorus_read_threads',
 };
 
 // In-memory fallback so storage never crashes in Expo Go / Web / Simulator
@@ -127,6 +128,21 @@ export const storage = {
 
   async clearBiometricCreds() {
     await safeDelete(KEYS.BIOMETRIC_CREDS);
+  },
+
+  async saveReadThreads(map: Record<string, string>) {
+    await safeSet(KEYS.READ_THREADS, JSON.stringify(map));
+  },
+
+  async loadReadThreads(): Promise<Record<string, string>> {
+    const raw = await safeGet(KEYS.READ_THREADS);
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
   },
 
   async saveCompletedTodos(ids: string[]) {

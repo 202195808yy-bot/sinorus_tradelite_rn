@@ -428,6 +428,7 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
               ? 'finance'
               : 'order';
           const ts = last?.created_at ? String(last.created_at).slice(11, 16) : '—';
+          const lastMsgKey = last ? String(last.id ?? last.created_at ?? orig) : undefined;
           return {
             id: String(th.id ?? idx),
             orderNo: th.order_number || `TR-2026-0${idx + 1}`,
@@ -436,8 +437,10 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
             partnerRu: last?.sender_name || th.subject || 'Чат по сделке',
             lastMsgZh: isOrigZh ? orig : trans,
             lastMsgRu: isOrigZh ? trans : orig,
+            lastMsgKey,
+            lastSenderName: last?.sender_name ? String(last.sender_name) : undefined,
             time: ts,
-            unread: msgs.length > 0 && idx === 0 ? 1 : 0,
+            unread: lastMsgKey ? 1 : 0,
           };
         })
       : null;

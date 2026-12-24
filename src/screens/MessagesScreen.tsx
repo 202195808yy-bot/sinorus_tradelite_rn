@@ -14,6 +14,7 @@ import { feedback } from '../components/FeedbackHost';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
 import { localizeNotificationText } from '../i18n/translations';
+import { storage } from '../services/storage';
 import { tradeApi } from '../services/tradeApi';
 import { THEME } from '../theme/theme';
 import { RBAC } from '../utils/rbac';
@@ -29,15 +30,19 @@ interface SysNotification {
 }
 
 export const MessagesScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang, role, threads: liveThreads, apiOnline, isSyncing, refreshLiveData } = useApp();
+  const { lang, role, userDisplayName, threads: liveThreads, apiOnline, isSyncing, refreshLiveData } = useApp();
   const isZh = lang === 'zh';
   const canChat = RBAC.canUseChat(role);
 
   const [mainTab, setMainTab] = useState<'chats' | 'notifs'>(canChat ? 'chats' : 'notifs');
   const [query, setQuery] = useState('');
   const [cat, setCat] = useState<'all' | 'unread' | 'order' | 'incident' | 'rfq' | 'finance'>('all');
-  const [readThreadIds, setReadThreadIds] = useState<string[]>([]);
+  const [readWatermarks, setReadWatermarks] = useState<Record<string, string>>({});
   const [notifs, setNotifs] = useState<SysNotification[]>([]);
+
+  useEffect(() => {
+    storage.loadReadThreads().then(setReadWatermarks);
+  }, []);
 
   const loadNotifications = useCallback(async () => {
     if (!apiOnline) return;
@@ -66,12 +71,24 @@ export const MessagesScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
 
   const effectiveThreads = useMemo(
     () =>
-      liveThreads.map((t) => ({
-        ...t,
-        unread: readThreadIds.includes(t.id) ? 0 : t.unread,
-      })),
-    [liveThreads, readThreadIds]
+      liveThreads.map((t) => {
+        const key = t.lastMsgKey || t.time || t.lastMsgZh;
+        const sentByMe =
+          Boolean(t.lastSenderName) &&
+          Boolean(userDisplayName) &&
+          t.lastSenderName!.trim().toLowerCase() === userDisplayName.trim().toLowerCase();
+        const isAlreadyRead = readWatermarks[t.id] === key;
+        return {
+          ...t,
+          unread: sentByMe || isAlreadyRead ? 0 : t.unread,
+        };
+      }),
+    [liveThreads, readWatermarks, userDisplayName]
   );
+
+  const orderCatCount = effectiveThreads.filter((t) => t.category === 'order').length;
+  const incidentCatCount = effectiveThreads.filter((t) => t.category === 'incident').length;
+  const financeCatCount = effectiveThreads.filter((t) => t.category === 'finance').length;
 
   const filteredThreads = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -182,14 +199,14 @@ export const MessagesScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
                 )}
               </View>
 
-              {/* Dynamic Category Chips */}
+              {/* Dynamic Category Chips with live counts on all 5 chips */}
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
                 {[
                   { k: 'all', zh: `全部 ${effectiveThreads.length}`, ru: `Все ${effectiveThreads.length}` },
                   { k: 'unread', zh: `未读 ${totalUnreadChats}`, ru: `Новые ${totalUnreadChats}` },
-                  { k: 'order', zh: '订单', ru: 'Заказы' },
-                  { k: 'incident', zh: '异常', ru: 'Риски' },
-                  { k: 'finance', zh: '催办/单证', ru: 'Док./Сроки' },
+                  { k: 'order', zh: `订单 ${orderCatCount}`, ru: `Заказы ${orderCatCount}` },
+                  { k: 'incident', zh: `异常 ${incidentCatCount}`, ru: `Риски ${incidentCatCount}` },
+                  { k: 'finance', zh: `催办/单证 ${financeCatCount}`, ru: `Док./Сроки ${financeCatCount}` },
                 ].map((c) => (
                   <Pressable key={c.k} style={[styles.chip, cat === c.k && styles.chipActive]} onPress={() => setCat(c.k as any)}>
                     <Text style={[styles.chipText, cat === c.k && styles.chipTextActive]}>{isZh ? c.zh : c.ru}</Text>
@@ -214,7 +231,12 @@ export const MessagesScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
                         key={th.id}
                         style={[styles.chatCard, th.unread > 0 && { borderColor: THEME.colors.highlightBorder }]}
                         onPress={() => {
-                          setReadThreadIds((prev) => (prev.includes(th.id) ? prev : [...prev, th.id]));
+                          const key = th.lastMsgKey || th.time || th.lastMsgZh;
+                          setReadWatermarks((prev) => {
+                            const next = { ...prev, [th.id]: key };
+                            storage.saveReadThreads(next).catch(() => {});
+                            return next;
+                          });
                           navigation.navigate('ChatDetail', { threadId: th.id, orderNo: th.orderNo });
                         }}
                       >
