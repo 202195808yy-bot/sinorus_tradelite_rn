@@ -42,7 +42,10 @@ const syncSlice = createSlice({
     },
     resolveConflict(state, action: PayloadAction<{ id: string; strategy: 'server' | 'local' }>) {
       const target = state.syncQueue.find((it) => it.id === action.payload.id);
-      if (target) target.status = 'applied';
+      if (target) {
+        // UML State Machine: retaining local version transitions HTTP 409 back to pending sync_log queue
+        target.status = action.payload.strategy === 'local' ? 'pending' : 'applied';
+      }
       storage.saveSyncQueue(state.syncQueue).catch(() => {});
     },
     clearSyncQueue(state) {

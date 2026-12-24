@@ -54,7 +54,7 @@ export const OfflineSyncScreen: React.FC<{ navigation: any }> = ({ navigation })
               <StatusPill
                 label={
                   item.status === 'conflict'
-                    ? isZh ? '⚠ 版本冲突' : '⚠ Конфликт'
+                    ? isZh ? '⚠ 版本冲突 (HTTP 409)' : '⚠ Конфликт (HTTP 409)'
                     : item.status === 'applied'
                     ? isZh ? '已同步' : 'Готово'
                     : isZh ? '待发送' : 'Ждёт'
@@ -72,11 +72,33 @@ export const OfflineSyncScreen: React.FC<{ navigation: any }> = ({ navigation })
                   {isZh ? `本地：${item.localVal}  |  服务端：${item.serverVal}` : `Локально: ${item.localVal} | Сервер: ${item.serverVal}`}
                 </Text>
                 <View style={styles.btnRow}>
-                  <Pressable style={styles.serverBtn} onPress={() => resolveConflict(item.id, 'server')}>
+                  <Pressable
+                    style={styles.serverBtn}
+                    onPress={() => {
+                      resolveConflict(item.id, 'server');
+                      feedback.toast(
+                        'success',
+                        isZh ? '已采用服务端版本' : 'Принята версия сервера',
+                        isZh ? `${item.orderNo} 冲突已消解并标记已同步` : `Конфликт ${item.orderNo} разрешён`
+                      );
+                    }}
+                  >
                     <Text style={styles.serverBtnText}>{isZh ? '采用服务端 (推荐)' : 'Принять с сервера'}</Text>
                   </Pressable>
-                  <Pressable style={styles.localBtn} onPress={() => resolveConflict(item.id, 'local')}>
-                    <Text style={styles.localBtnText}>{isZh ? '保留本地覆盖' : 'Оставить локальную'}</Text>
+                  <Pressable
+                    style={styles.localBtn}
+                    onPress={() => {
+                      resolveConflict(item.id, 'local');
+                      feedback.toast(
+                        'warning',
+                        isZh ? '已确认保留本地版本' : 'Локальная версия сохранена',
+                        isZh
+                          ? `${item.orderNo} 已重新进入离线待同步队列，联网后将覆盖提交`
+                          : `${item.orderNo} возвращён в очередь sync_log для повторной отправки`
+                      );
+                    }}
+                  >
+                    <Text style={styles.localBtnText}>{isZh ? '确认保留本地版本' : 'Оставить локальную'}</Text>
                   </Pressable>
                 </View>
               </>

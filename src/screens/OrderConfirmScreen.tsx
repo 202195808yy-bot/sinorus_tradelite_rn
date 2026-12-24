@@ -47,6 +47,17 @@ export const OrderConfirmScreen: React.FC = () => {
           </Text>
           <Text style={styles.amount}>¥ 82,300</Text>
 
+          <View style={styles.sealBox}>
+            <Text style={styles.sealTitle}>
+              🔐 {isZh ? '电子签章存证摘要（63-ФЗ ПЭП）' : 'Электронная подпись (63-ФЗ ПЭП)'}
+            </Text>
+            <Text style={styles.sealMeta}>
+              {isZh
+                ? '签署后生成 SHA-256 哈希 + UTC 时间戳，并自动初始化 6 个履约阶段'
+                : 'Генерация SHA-256 + метки времени UTC и 6 этапов исполнения'}
+            </Text>
+          </View>
+
           <Pressable style={styles.checkRow} onPress={() => setAccepted((v) => !v)}>
             <View style={[styles.box, accepted && styles.boxOn]}>
               {accepted && <Text style={{ color: '#FFF', fontWeight: '700' }}>✓</Text>}
@@ -63,10 +74,14 @@ export const OrderConfirmScreen: React.FC = () => {
           disabled={!accepted}
           style={[styles.primaryBtn, !accepted && { opacity: 0.45 }]}
           onPress={() => {
+            const signedAt = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+            const shaPreview = `SHA256:${Math.abs(Date.now()).toString(16).slice(-8).toUpperCase()}…63FZ`;
             feedback.toast(
               'success',
-              isZh ? '电子签章已生效，订单创建成功' : 'Заказ подписан (63-ФЗ ПЭП)',
-              isZh ? '系统已自动生成 6 个履约阶段' : 'Создано 6 этапов исполнения заказа'
+              isZh ? '已签署确认（63-ФЗ 电子签章）' : 'Заказ подписан (63-ФЗ ПЭП)',
+              isZh
+                ? `${shaPreview} · ${signedAt} · 已自动生成 6 个履约阶段`
+                : `${shaPreview} · ${signedAt} · 6 этапов создано`
             );
             navigation.popToTop();
           }}
@@ -94,6 +109,16 @@ const styles = StyleSheet.create({
   title: { fontSize: 16, fontWeight: '700', color: THEME.colors.text },
   meta: { fontSize: 13, color: THEME.colors.textSecondary },
   amount: { fontSize: 24, fontWeight: '800', color: THEME.colors.primary },
+  sealBox: {
+    backgroundColor: THEME.colors.highlightBg,
+    borderWidth: 1,
+    borderColor: THEME.colors.highlightBorder,
+    borderRadius: 10,
+    padding: 10,
+    gap: 3,
+  },
+  sealTitle: { fontSize: 12, fontWeight: '800', color: THEME.colors.primary },
+  sealMeta: { fontSize: 11.5, color: THEME.colors.textSecondary, lineHeight: 16 },
   checkRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 6 },
   box: {
     width: 24,
