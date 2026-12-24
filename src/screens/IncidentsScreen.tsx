@@ -75,6 +75,7 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
   }, [incidents.length]);
 
   const canHandleIncident = role !== 'R5_FINANCE';
+  const canReportIncident = RBAC.canReportIncident(role);
   const resolvePresets = isZh
     ? ['单证已补齐并核验通过，口岸已放行', '物流商已更新口岸节点与最新 ETA', '双方已确认补发/折让处理方案']
     : ['Документы проверены, груз выпущен таможней', 'Обновлён статус КПП и новый ETA', 'Согласована доотгрузка / корректировка'];
@@ -227,32 +228,34 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
     <SafeAreaView style={styles.root} edges={['top']}>
       <HeaderBar title={isZh ? '异常与现场留证' : 'Инциденты и фотофиксация'} onBack={() => navigation.goBack()} />
 
-      {/* Clean 2-Tab Bar (mirrors DocumentsScreen PM layout) */}
-      <View style={styles.tabBar}>
-        <Pressable
-          style={[styles.tabItem, activeTab === 'list' && styles.tabItemActive]}
-          onPress={() => setActiveTab('list')}
-        >
-          <Text style={[styles.tabText, activeTab === 'list' && styles.tabTextActive]}>
-            {isZh ? `异常记录 (${incidents.length})` : `Инциденты (${incidents.length})`}
-          </Text>
-        </Pressable>
-        <Pressable
-          style={[styles.tabItem, activeTab === 'report' && styles.tabItemActive]}
-          onPress={() => setActiveTab('report')}
-        >
-          <Text style={[styles.tabText, activeTab === 'report' && styles.tabTextActive]}>
-            📷 {isZh ? '登记上报' : 'Сообщить'}
-          </Text>
-        </Pressable>
-      </View>
+      {/* Clean 2-Tab Bar (R2/R3/R4/R6 can report on-site incidents; R1 Buyer reviews & coordinates per Package 2 UML) */}
+      {canReportIncident && (
+        <View style={styles.tabBar}>
+          <Pressable
+            style={[styles.tabItem, activeTab === 'list' && styles.tabItemActive]}
+            onPress={() => setActiveTab('list')}
+          >
+            <Text style={[styles.tabText, activeTab === 'list' && styles.tabTextActive]}>
+              {isZh ? `异常记录 (${incidents.length})` : `Инциденты (${incidents.length})`}
+            </Text>
+          </Pressable>
+          <Pressable
+            style={[styles.tabItem, activeTab === 'report' && styles.tabItemActive]}
+            onPress={() => setActiveTab('report')}
+          >
+            <Text style={[styles.tabText, activeTab === 'report' && styles.tabTextActive]}>
+              📷 {isZh ? '登记上报' : 'Сообщить'}
+            </Text>
+          </Pressable>
+        </View>
+      )}
 
       <ScrollView
         contentContainerStyle={styles.body}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={refreshLiveData} />}
       >
-        {activeTab === 'list' ? (
+        {activeTab === 'list' || !canReportIncident ? (
           <>
             <View style={styles.searchWrap}>
               <TextInput

@@ -52,6 +52,11 @@ export const RBAC = {
     return role === 'R2_SUPPLIER' || role === 'R3_LOGISTICS' || role === 'R4_CUSTOMS' || role === 'R6_ADMIN';
   },
 
+  /** Package 2 UML UC-07: Report on-site incidents with photo evidence (R2 Supplier, R3 Logistics, R4 Customs + R6 Admin; R1 Buyer reviews & coordinates) */
+  canReportIncident(role: UserRole): boolean {
+    return role === 'R2_SUPPLIER' || role === 'R3_LOGISTICS' || role === 'R4_CUSTOMS' || role === 'R6_ADMIN';
+  },
+
   /** UC-08: Documents center access (Buyer R1, Supplier R2, Logistics R3, Customs R4 + Admin R6; NO R5) */
   canAccessDocuments(role: UserRole): boolean {
     return role !== 'R5_FINANCE';
