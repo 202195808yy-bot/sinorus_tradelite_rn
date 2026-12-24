@@ -327,13 +327,26 @@ export const tradeApi = {
 
   async sendChaseReminder(params: {
     orderNo: string;
+    orderId?: number;
     docNames: string[];
     lang: 'zh' | 'ru';
   }): Promise<{ delivered: boolean; threadId?: number; translated?: string }> {
     const threads = await this.fetchThreads();
-    const match =
-      threads.find((t: any) => String(t.order_number || '').toUpperCase() === params.orderNo.toUpperCase()) ||
-      threads[0];
+    let match = threads.find((t: any) => String(t.order_number || '').toUpperCase() === params.orderNo.toUpperCase());
+    if (!match?.id && params.orderId) {
+      try {
+        const created = await apiClient.post('/threads/', {
+          order: params.orderId,
+          subject: `${params.orderNo} · 单证协同`,
+        });
+        match = created.data;
+      } catch {
+        // Fallback if thread creation not permitted
+      }
+    }
+    if (!match?.id) {
+      match = threads[0];
+    }
     if (!match?.id) {
       return { delivered: false };
     }

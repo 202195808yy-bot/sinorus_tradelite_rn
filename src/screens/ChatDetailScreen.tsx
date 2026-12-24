@@ -232,29 +232,36 @@ export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ n
 
   const phrases = getQuickPhrases(role, isZh);
   const tm = order ? TRANSPORT_META[order.mode] : TRANSPORT_META.rail;
+  const headerTitle = order
+    ? isZh ? order.supplierZh : order.supplierRu
+    : isZh ? '订单协同会话' : 'Чат по сделке';
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      <HeaderBar title={`${isZh ? '双语会话' : 'Чат'} · ${orderNo}`} onBack={() => navigation.goBack()} />
+      <HeaderBar
+        title={headerTitle}
+        onBack={() => navigation.goBack()}
+        rightSlot={
+          <Pressable
+            style={[styles.transPill, showTrans && styles.transPillOn]}
+            onPress={() => setShowTrans((v) => !v)}
+          >
+            <Text style={[styles.transToggle, showTrans && { color: THEME.colors.primary }]}>
+              {isZh ? (showTrans ? '🌐 互译开' : '🌐 互译关') : showTrans ? '🌐 Вкл.' : '🌐 Выкл.'}
+            </Text>
+          </Pressable>
+        }
+      />
 
-      {/* Live Order Context Strip */}
-      <View style={styles.orderStrip}>
-        <Pressable style={{ flex: 1 }} onPress={() => navigation.navigate('OrderDetail', { orderNo })}>
-          <Text style={styles.orderStripText} numberOfLines={1}>
-            📦 {orderNo}
-            {order && canCommercial ? ` · ¥ ${order.amountCny.toLocaleString('en-US')}` : ''}
-            {` · ${tm.icon} ${isZh ? tm.zh : tm.ru} ${order?.incoterms || ''}`}
-          </Text>
-        </Pressable>
-        <Pressable
-          style={[styles.transPill, showTrans && styles.transPillOn]}
-          onPress={() => setShowTrans((v) => !v)}
-        >
-          <Text style={[styles.transToggle, showTrans && { color: THEME.colors.primary }]}>
-            {isZh ? (showTrans ? '🌐 互译开' : '🌐 互译关') : showTrans ? '🌐 Вкл.' : '🌐 Выкл.'}
-          </Text>
-        </Pressable>
-      </View>
+      {/* Full-width Order Context Strip (Zero title duplication, no truncation) */}
+      <Pressable style={styles.orderStrip} onPress={() => navigation.navigate('OrderDetail', { orderNo })}>
+        <Text style={styles.orderStripText} numberOfLines={1}>
+          📦 {orderNo} · {tm.icon} {isZh ? tm.zh : tm.ru}
+          {order?.incoterms ? ` · ${order.incoterms}` : ''}
+          {order && canCommercial ? ` · ¥ ${order.amountCny.toLocaleString('en-US')}` : ''}
+        </Text>
+        <Text style={styles.orderStripArrow}>{isZh ? '详情 →' : 'Заказ →'}</Text>
+      </Pressable>
 
       <KeyboardAvoidingView
         style={{ flex: 1 }}
@@ -352,7 +359,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  orderStripText: { fontSize: 12.5, fontWeight: '700', color: THEME.colors.text },
+  orderStripText: { flex: 1, fontSize: 12.5, fontWeight: '700', color: THEME.colors.text },
+  orderStripArrow: { fontSize: 11.5, fontWeight: '700', color: THEME.colors.primary },
   transPill: {
     paddingHorizontal: 9,
     paddingVertical: 4,

@@ -7,9 +7,10 @@ import { THEME } from '../theme/theme';
 interface Props {
   title: string;
   onBack?: () => void;
+  rightSlot?: React.ReactNode;
 }
 
-export const HeaderBar: React.FC<Props> = ({ title, onBack }) => {
+export const HeaderBar: React.FC<Props> = ({ title, onBack, rightSlot }) => {
   const { lang, toggleLang } = useApp();
   const t = useT(lang);
 
@@ -26,9 +27,13 @@ export const HeaderBar: React.FC<Props> = ({ title, onBack }) => {
       >
         {title}
       </Text>
-      <Pressable style={styles.langPill} onPress={toggleLang}>
-        <Text style={styles.langText}>{t.common.switchLang}</Text>
-      </Pressable>
+      {rightSlot !== undefined ? (
+        rightSlot
+      ) : (
+        <Pressable style={styles.langPill} onPress={toggleLang}>
+          <Text style={styles.langText}>{t.common.switchLang}</Text>
+        </Pressable>
+      )}
     </View>
   );
 };

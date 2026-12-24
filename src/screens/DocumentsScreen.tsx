@@ -252,7 +252,9 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
     const nowTime = new Date().toTimeString().slice(0, 5);
     try {
       if (apiOnline) {
-        const res = await tradeApi.sendChaseReminder({ orderNo, docNames: [docTitle], lang });
+        const matchedOrd = orders.find((o) => o.number === orderNo);
+        const ordIdNum = matchedOrd && !Number.isNaN(Number(matchedOrd.id)) ? Number(matchedOrd.id) : undefined;
+        const res = await tradeApi.sendChaseReminder({ orderNo, orderId: ordIdNum, docNames: [docTitle], lang });
         setChasedMap((prev) => ({ ...prev, [key]: nowTime }));
         feedback.dialog({
           tone: 'success',
@@ -308,7 +310,9 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
     const nowTime = new Date().toTimeString().slice(0, 5);
     try {
       if (apiOnline) {
-        await tradeApi.sendChaseReminder({ orderNo: targetOrderNo, docNames: names, lang });
+        const matchedOrd = orders.find((o) => o.number === targetOrderNo);
+        const ordIdNum = matchedOrd && !Number.isNaN(Number(matchedOrd.id)) ? Number(matchedOrd.id) : undefined;
+        await tradeApi.sendChaseReminder({ orderNo: targetOrderNo, orderId: ordIdNum, docNames: names, lang });
       } else {
         addSyncOp({
           id: `chase-all-${Date.now()}`,
