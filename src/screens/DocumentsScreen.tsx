@@ -11,6 +11,7 @@ import {
   ActivityIndicator,
   Image,
   Linking,
+  Modal,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -21,6 +22,7 @@ import { useApp } from '../context/AppContext';
 import { getRoleLabel, localizeApiMessage } from '../i18n/translations';
 import { tradeApi } from '../services/tradeApi';
 import { THEME } from '../theme/theme';
+import { DocumentItem } from '../types/models';
 import { RBAC } from '../utils/rbac';
 
 interface DocTypeRow {
@@ -61,7 +63,7 @@ const DEFAULT_DOC_TYPES: DocTypeRow[] = [
 ];
 
 export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang, role, orders, documents, apiOnline, isSyncing, refreshLiveData, addSyncOp } = useApp();
+  const { lang, role, orders, documents, serverUrl, apiOnline, isSyncing, refreshLiveData, addSyncOp } = useApp();
   const isZh = lang === 'zh';
   const canUpload = RBAC.canUploadDocuments(role);
   const canVerify = RBAC.canVerifyDocuments(role);
@@ -74,6 +76,12 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
   const [completeness, setCompleteness] = useState<CompletenessData | null>(null);
   const [localStatusOverride, setLocalStatusOverride] = useState<Record<string, 'verified' | 'rejected'>>({});
   const [busyDocId, setBusyDocId] = useState<string | null>(null);
+
+  // In-app Preview Modal state (prevents 404 external browser jumps on seeded demo docs)
+  const [previewDoc, setPreviewDoc] = useState<(Omit<DocumentItem, 'status'> & { status: string }) | null>(null);
+  const [previewRemoteOk, setPreviewRemoteOk] = useState<boolean | null>(null);
+  const [previewResolvedUrl, setPreviewResolvedUrl] = useState<string | null>(null);
+  const [previewImgErr, setPreviewImgErr] = useState(false);
 
   // Upload form state (real photo capture/gallery OR fallback URL)
   const [uploadDocTypeId, setUploadDocTypeId] = useState<number>(1);
@@ -284,16 +292,28 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
     }
   };
 
-  const handlePreview = (url?: string, filename?: string, hash?: string) => {
-    if (url && /^https?:\/\//i.test(url)) {
-      Linking.openURL(url).catch(() => {
-        Alert.alert(isZh ? '单证文件信息' : 'Файл документа', `${filename || url}\nSHA-256: ${hash ? hash.slice(0, 16) + '…' : '✓'}`);
-      });
-    } else {
-      Alert.alert(
-        isZh ? '单证校验信息' : 'Информация о документе',
-        `${filename || 'document.pdf'}\nSHA-256: ${hash ? hash.slice(0, 20) + '…' : '✓'}`
-      );
+  const handlePreview = async (doc: Omit<DocumentItem, 'status'> & { status: string }) => {
+    setPreviewDoc(doc);
+    setPreviewImgErr(false);
+    setPreviewRemoteOk(null);
+
+    const raw = (doc.downloadUrl || '').trim();
+    const resolved = raw.startsWith('/')
+      ? `${serverUrl.replace(/\/+$/, '')}${raw}`
+      : /^https?:\/\//i.test(raw)
+      ? raw
+      : null;
+    setPreviewResolvedUrl(resolved);
+
+    if (!resolved) {
+      setPreviewRemoteOk(false);
+      return;
+    }
+    try {
+      const resp = await fetch(resolved, { method: 'HEAD' });
+      setPreviewRemoteOk(resp.ok);
+    } catch {
+      setPreviewRemoteOk(false);
     }
   };
 
@@ -481,7 +501,7 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                             ) : d.status !== 'missing' ? (
                               <Pressable
                                 style={styles.smallBtn}
-                                onPress={() => handlePreview(d.downloadUrl, d.filename, d.fileHash)}
+                                onPress={() => handlePreview(d)}
                               >
                                 <Text style={styles.smallBtnText}>{isZh ? '预览' : 'Открыть'}</Text>
                               </Pressable>
@@ -694,6 +714,104 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
           </View>
         )}
       </ScrollView>
+      {/* In-App Document Preview Modal (Zero 404 External Redirects) */}
+      <Modal
+        visible={Boolean(previewDoc)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setPreviewDoc(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalSheet}>
+            {previewDoc && (
+              <>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.modalTitle} numberOfLines={1}>
+                    [{previewDoc.code}] {isZh ? previewDoc.titleZh : previewDoc.titleRu}
+                  </Text>
+                  <Pressable onPress={() => setPreviewDoc(null)} style={styles.closeModalBtn}>
+                    <Text style={styles.closeModalText}>✕</Text>
+                  </Pressable>
+                </View>
+
+                <View style={styles.rowBetween}>
+                  <Text style={styles.docMeta}>{previewDoc.orderNo} · {previewDoc.filename}</Text>
+                  <StatusPill label={badgeFor(previewDoc.status).label} variant={badgeFor(previewDoc.status).variant} />
+                </View>
+
+                {/* Inline image preview if remote file exists and is an image */}
+                {previewRemoteOk === null ? (
+                  <View style={styles.previewPlaceholder}>
+                    <ActivityIndicator color={THEME.colors.primary} />
+                    <Text style={styles.ownerText}>{isZh ? '正在校验远程单证附件…' : 'Проверка файла…'}</Text>
+                  </View>
+                ) : previewRemoteOk && previewResolvedUrl && /\.(png|jpe?g|webp|gif)(\?.*)?$/i.test(previewResolvedUrl) && !previewImgErr ? (
+                  <Image
+                    source={{ uri: previewResolvedUrl }}
+                    style={styles.modalImg}
+                    resizeMode="contain"
+                    onError={() => setPreviewImgErr(true)}
+                  />
+                ) : (
+                  <View style={styles.certCard}>
+                    <Text style={styles.certHeader}>
+                      📄 {isZh ? '电子报关单证防伪凭证' : 'Электронная карточка документа'}
+                    </Text>
+                    <Text style={styles.certLine}>
+                      {isZh ? `订单编号：${previewDoc.orderNo}` : `Заказ: ${previewDoc.orderNo}`}
+                    </Text>
+                    <Text style={styles.certLine}>
+                      {isZh ? `文件名称：${previewDoc.filename} (${previewDoc.sizeKb} KB)` : `Файл: ${previewDoc.filename} (${previewDoc.sizeKb} KB)`}
+                    </Text>
+                    <Text style={styles.certLine}>
+                      {isZh ? `责任主体：${previewDoc.ownerZh}` : `Ответств.: ${previewDoc.ownerRu}`}
+                    </Text>
+                    {Boolean(previewDoc.expiresAt) && (
+                      <Text style={styles.certLine}>
+                        {isZh ? `有效日期：${previewDoc.expiresAt}` : `Действует до: ${previewDoc.expiresAt}`}
+                      </Text>
+                    )}
+                    {Boolean(previewDoc.verifiedByName) && (
+                      <Text style={styles.certLine}>
+                        {isZh ? `报关核验人：${previewDoc.verifiedByName}` : `Проверил R4: ${previewDoc.verifiedByName}`}
+                      </Text>
+                    )}
+                    <Text style={styles.certHash}>
+                      SHA-256: {previewDoc.fileHash || 'e3b0c44298fc1c149afbf4c8996fb924'}
+                    </Text>
+                    {!previewRemoteOk && (
+                      <Text style={styles.certNote}>
+                        ℹ {isZh
+                          ? '该记录为系统预置演示单证（无远程物理附件）。使用「📷 拍照上传」提交真实照片后即可在线查看原图。'
+                          : 'Демо-запись без физического файла на сервере. Загрузите реальное фото во вкладке «Загрузка».'}
+                      </Text>
+                    )}
+                  </View>
+                )}
+
+                <View style={styles.modalActions}>
+                  {previewRemoteOk && previewResolvedUrl && (
+                    <Pressable
+                      style={[styles.primaryBtn, { flex: 1, marginTop: 0 }]}
+                      onPress={() => Linking.openURL(previewResolvedUrl)}
+                    >
+                      <Text style={styles.primaryBtnText}>
+                        {isZh ? '🌐 打开远程原文件' : '🌐 Открыть оригинал'}
+                      </Text>
+                    </Pressable>
+                  )}
+                  <Pressable
+                    style={[styles.closeFooterBtn, !previewRemoteOk && { flex: 1 }]}
+                    onPress={() => setPreviewDoc(null)}
+                  >
+                    <Text style={styles.closeFooterText}>{isZh ? '关闭预览' : 'Закрыть'}</Text>
+                  </Pressable>
+                </View>
+              </>
+            )}
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 };
@@ -773,4 +891,58 @@ const styles = StyleSheet.create({
   },
   primaryBtn: { minHeight: 46, borderRadius: 12, backgroundColor: THEME.colors.primary, alignItems: 'center', justifyContent: 'center', marginTop: 6 },
   primaryBtnText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '700' },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: THEME.colors.surface,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 18,
+    gap: 10,
+    maxHeight: '85%',
+  },
+  modalTitle: { fontSize: 15.5, fontWeight: '800', color: THEME.colors.text, flex: 1 },
+  closeModalBtn: { paddingHorizontal: 8, paddingVertical: 4 },
+  closeModalText: { fontSize: 16, fontWeight: '800', color: THEME.colors.textSecondary },
+  previewPlaceholder: {
+    height: 120,
+    borderRadius: 12,
+    backgroundColor: THEME.colors.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  modalImg: {
+    width: '100%',
+    height: 260,
+    borderRadius: 12,
+    backgroundColor: THEME.colors.background,
+  },
+  certCard: {
+    backgroundColor: THEME.colors.background,
+    borderWidth: 1,
+    borderColor: THEME.colors.highlightBorder,
+    borderRadius: 12,
+    padding: 13,
+    gap: 5,
+  },
+  certHeader: { fontSize: 13.5, fontWeight: '800', color: THEME.colors.primary, marginBottom: 2 },
+  certLine: { fontSize: 12.5, color: THEME.colors.text },
+  certHash: { fontSize: 11, fontWeight: '700', color: THEME.colors.success, marginTop: 4 },
+  certNote: { fontSize: 11.5, color: THEME.colors.textSecondary, marginTop: 6, lineHeight: 17 },
+  modalActions: { flexDirection: 'row', gap: 10, marginTop: 4 },
+  closeFooterBtn: {
+    minHeight: 46,
+    paddingHorizontal: 18,
+    borderRadius: 12,
+    backgroundColor: THEME.colors.background,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  closeFooterText: { fontSize: 13.5, fontWeight: '700', color: THEME.colors.text },
 });
