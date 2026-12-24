@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, RefreshControl } from 'react-native';
+import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, RefreshControl, Share } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { feedback } from '../components/FeedbackHost';
 import { HeaderBar } from '../components/HeaderBar';
@@ -56,9 +56,45 @@ export const PaymentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
     return p.status === filter;
   });
 
+  const handleExportCsv = async () => {
+    const header = isZh
+      ? '账单号,订单号,类型,金额(CNY),折算(RUB),状态,银行流水号,对手方'
+      : 'Invoice,Order,Type,Amount_CNY,Approx_RUB,Status,BankRef,Counterparty';
+    const rows = items.map((p) =>
+      [
+        p.number,
+        p.orderNo,
+        p.kind,
+        p.amountCny,
+        Math.round(p.amountCny * fxRates.cnyToRub),
+        p.status,
+        p.bankRef || '-',
+        `"${isZh ? p.counterpartyZh : p.counterpartyRu}"`,
+      ].join(',')
+    );
+    const csv = `\uFEFF${header}\n${rows.join('\n')}`;
+    try {
+      await Share.share({
+        title: isZh ? 'SinoRus TradeLite 跨境对账单 (UTF-8 CSV)' : 'Сверка расчётов SinoRus TradeLite (UTF-8 CSV)',
+        message: csv,
+      });
+      feedback.toast('success', isZh ? '对账单已导出 (UTF-8 CSV)' : 'Сверка экспортирована (UTF-8 CSV)');
+    } catch {
+      feedback.toast('error', isZh ? '导出取消或失败' : 'Экспорт отменён');
+    }
+  };
+
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      <HeaderBar title={isZh ? '结算与跨境对账' : 'Расчёты и сверка'} onBack={() => navigation.goBack()} />
+      <HeaderBar
+        title={isZh ? '结算与跨境对账' : 'Расчёты и сверка'}
+        onBack={() => navigation.goBack()}
+        rightSlot={
+          <Pressable style={styles.exportBtn} onPress={handleExportCsv}>
+            <Text style={styles.exportBtnText}>📤 {isZh ? '导出 CSV' : 'Экспорт'}</Text>
+          </Pressable>
+        }
+      />
       <ScrollView
         contentContainerStyle={styles.body}
         refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={refreshLiveData} />}
@@ -208,6 +244,17 @@ const styles = StyleSheet.create({
   refText: { fontSize: 11.5, fontWeight: '600', color: THEME.colors.text },
   btnRow: { flexDirection: 'row', gap: 8, marginTop: 6 },
   actionBtn: { minHeight: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  exportBtn: {
+    minHeight: 34,
+    paddingHorizontal: 11,
+    borderRadius: 999,
+    backgroundColor: THEME.colors.highlightBg,
+    borderWidth: 1,
+    borderColor: THEME.colors.highlightBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  exportBtnText: { fontSize: 11.5, fontWeight: '800', color: THEME.colors.primary },
   actionBtnText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '700' },
   input: { backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 10, paddingHorizontal: 10, minHeight: 40, fontSize: 12.5 },
 });

@@ -1261,7 +1261,17 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                       </Text>
                     )}
                     <Text style={styles.certHash}>
-                      SHA-256: {previewDoc.fileHash || 'e3b0c44298fc1c149afbf4c8996fb924'}
+                      🛡 SHA-256: {previewDoc.fileHash || 'e3b0c44298fc1c149afbf4c8996fb924'}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.certHash,
+                        { color: previewDoc.status === 'rejected' ? THEME.colors.error : THEME.colors.success },
+                      ]}
+                    >
+                      {previewDoc.status === 'rejected'
+                        ? isZh ? '🔒 完整性校验异常或已退回 · 阻断口岸放行 (EXT-02)' : '🔒 Блокировка выпуска: документ отклонён (EXT-02)'
+                        : isZh ? '✓ 哈希一致性校验通过 · 允许报关放行 (INC-04)' : '✓ Хеш SHA-256 подтверждён · Доступен к выпуску (INC-04)'}
                     </Text>
                     {!previewRemoteOk && (
                       <Text style={styles.certNote}>

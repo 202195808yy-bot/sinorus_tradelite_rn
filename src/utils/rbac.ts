@@ -120,9 +120,9 @@ export const RBAC = {
     return role === 'R5_FINANCE' || role === 'R6_ADMIN';
   },
 
-  /** UC-11: Translated messaging (Buyer R1, Supplier R2, Logistics R3, Customs R4 + Admin R6; NO R5) */
-  canUseChat(role: UserRole): boolean {
-    return role !== 'R5_FINANCE';
+  /** Translated messaging (ALL roles R1–R6 per Package 3 UML including R5 Finance) */
+  canUseChat(_role: UserRole): boolean {
+    return true;
   },
 
   /** UC-12: Notification settings (ALL R1–R6) */
@@ -171,7 +171,7 @@ export const UC_MATRIX_SUMMARY: { uc: string; zh: string; ru: string; rolesZh: s
   { uc: 'UC-08', zh: '单证上传与齐套核查', ru: 'Документы и проверка', rolesZh: 'R1 / R2 / R3 / R4', rolesRu: 'R1–R4' },
   { uc: 'UC-09', zh: '物流运输追踪', ru: 'Трекинг логистики', rolesZh: 'R1 / R2 / R3', rolesRu: 'R1–R3' },
   { uc: 'UC-10', zh: '确认资金到账', ru: 'Подтв. оплаты', rolesZh: 'R1 买方 / R5 财务', rolesRu: 'R1, R5' },
-  { uc: 'UC-11', zh: '附带翻译的消息', ru: 'Чат с переводом', rolesZh: 'R1 / R2 / R3 / R4', rolesRu: 'R1–R4' },
+  { uc: 'UC-11', zh: '附带翻译的消息', ru: 'Чат с переводом', rolesZh: 'R1–R6 全角色', rolesRu: 'Все роли R1–R6' },
   { uc: 'UC-12', zh: '通知设置', ru: 'Уведомления', rolesZh: 'R1–R6 全角色', rolesRu: 'Все роли R1–R6' },
   { uc: 'UC-13', zh: '离线模式与同步', ru: 'Офлайн и синхрон.', rolesZh: 'R1–R6 全角色', rolesRu: 'Все роли R1–R6' },
   { uc: 'UC-14', zh: '用户与权限管理', ru: 'Управление RBAC', rolesZh: 'R6 平台管理员', rolesRu: 'R6 Админ' },
