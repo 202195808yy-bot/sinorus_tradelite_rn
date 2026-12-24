@@ -267,7 +267,7 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
           buttons: RBAC.canUseChat(role)
             ? [
                 { text: isZh ? '留在当前页' : 'Закрыть', style: 'cancel' },
-                { text: isZh ? '查看消息 →' : 'Открыть чат →', style: 'primary', onPress: () => navigation.navigate('ChatDetail') },
+                { text: isZh ? '查看消息 →' : 'Открыть чат →', style: 'primary', onPress: () => navigation.navigate('ChatDetail', { orderNo }) },
               ]
             : [{ text: isZh ? '知道了' : 'ОК', style: 'primary' }],
         });
@@ -332,7 +332,7 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
         buttons: RBAC.canUseChat(role)
           ? [
               { text: isZh ? '知道了' : 'ОК', style: 'cancel' },
-              { text: isZh ? '查看消息 →' : 'Открыть чат →', style: 'primary', onPress: () => navigation.navigate('ChatDetail') },
+              { text: isZh ? '查看消息 →' : 'Открыть чат →', style: 'primary', onPress: () => navigation.navigate('ChatDetail', { orderNo: targetOrderNo }) },
             ]
           : [{ text: isZh ? '知道了' : 'ОК', style: 'primary' }],
       });

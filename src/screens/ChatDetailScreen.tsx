@@ -11,7 +11,7 @@ import {
   Platform,
   RefreshControl,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AccessDeniedCard } from '../components/AccessDeniedCard';
 import { feedback } from '../components/FeedbackHost';
 import { HeaderBar } from '../components/HeaderBar';
@@ -88,6 +88,7 @@ function getQuickPhrases(role: UserRole, isZh: boolean): string[] {
 
 export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ navigation, route }) => {
   const { lang, role, userDisplayName, orders, apiOnline } = useApp();
+  const insets = useSafeAreaInsets();
   const isZh = lang === 'zh';
   const orderNo = route?.params?.orderNo || orders[0]?.number || 'TR-2026-0418';
   const order = useMemo(() => orders.find((o) => o.number === orderNo) || orders[0], [orders, orderNo]);
@@ -101,9 +102,9 @@ export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ n
   const [sending, setSending] = useState(false);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
-  const loadLiveMessages = useCallback(async () => {
+  const loadLiveMessages = useCallback(async (silent = false) => {
     if (!apiOnline) return;
-    setRefreshing(true);
+    if (!silent) setRefreshing(true);
     try {
       const threads = await tradeApi.fetchThreads();
       const match =
@@ -133,13 +134,16 @@ export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ n
     } catch {
       // Keep fallback messages offline
     } finally {
-      setRefreshing(false);
+      if (!silent) setRefreshing(false);
     }
   }, [apiOnline, orderNo, userDisplayName, role, isZh]);
 
   useEffect(() => {
-    loadLiveMessages();
-  }, [loadLiveMessages]);
+    loadLiveMessages(false);
+    if (!apiOnline) return;
+    const poll = setInterval(() => loadLiveMessages(true), 6000);
+    return () => clearInterval(poll);
+  }, [loadLiveMessages, apiOnline]);
 
   if (!RBAC.canUseChat(role)) {
     return (
@@ -242,7 +246,7 @@ export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ n
           ref={scrollRef}
           contentContainerStyle={styles.body}
           onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: false })}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={loadLiveMessages} />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadLiveMessages(false)} />}
         >
           {msgs.map((m) => {
             const body = isZh ? m.zh : m.ru;
@@ -291,8 +295,8 @@ export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ n
           ))}
         </ScrollView>
 
-        {/* Composer Input Bar */}
-        <View style={styles.inputBar}>
+        {/* Composer Input Bar (respects Android/iOS bottom safe-area inset) */}
+        <View style={[styles.inputBar, { paddingBottom: Math.max(insets.bottom, 10) }]}>
           <TextInput
             style={styles.input}
             value={draft}
