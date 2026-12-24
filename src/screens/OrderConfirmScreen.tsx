@@ -2,21 +2,38 @@ import React, { useState } from 'react';
 import { ScrollView, View, Text, Pressable, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
+import { AccessDeniedCard } from '../components/AccessDeniedCard';
 import { feedback } from '../components/FeedbackHost';
 import { useApp } from '../context/AppContext';
 import { HeaderBar } from '../components/HeaderBar';
 import { THEME } from '../theme/theme';
+import { RBAC } from '../utils/rbac';
 
 export const OrderConfirmScreen: React.FC = () => {
-  const { lang } = useApp();
+  const { lang, role } = useApp();
   const navigation = useNavigation<any>();
   const isZh = lang === 'zh';
   const [accepted, setAccepted] = useState(false);
 
+  if (!RBAC.canCompareOffers(role)) {
+    return (
+      <SafeAreaView style={styles.safe} edges={['top']}>
+        <HeaderBar title={isZh ? '中标确认与电子签章' : 'Подписание заказа (63-ФЗ)'} onBack={() => navigation.goBack()} />
+        <AccessDeniedCard
+          ucCode="UC-04 / INC-01"
+          role={role}
+          lang={lang}
+          allowedZh="买方 (R1)"
+          allowedRu="Покупатель (R1)"
+        />
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <HeaderBar
-        title={isZh ? '下单确认 (UC-05)' : 'Оформление заказа (UC-05)'}
+        title={isZh ? '中标确认与电子签章' : 'Подписание заказа (63-ФЗ)'}
         onBack={() => navigation.goBack()}
       />
       <ScrollView contentContainerStyle={styles.pad}>
@@ -36,8 +53,8 @@ export const OrderConfirmScreen: React.FC = () => {
             </View>
             <Text style={styles.checkText}>
               {isZh
-                ? '我已核实并确认供货条件（FOB 大连）与报关条款'
-                : 'Подтверждаю условия поставки (FOB Далянь) и таможенного оформления'}
+                ? '使用简易电子签章 (63-ФЗ ПЭП) 确认中标下单并自动生成 6 个履约阶段'
+                : 'Подписать заказ простой электронной подписью (63-ФЗ ПЭП) и создать 6 этапов'}
             </Text>
           </Pressable>
         </View>
@@ -48,14 +65,14 @@ export const OrderConfirmScreen: React.FC = () => {
           onPress={() => {
             feedback.toast(
               'success',
-              isZh ? '订单已提交' : 'Заявка отправлена',
+              isZh ? '电子签章已生效，订单创建成功' : 'Заказ подписан (63-ФЗ ПЭП)',
               isZh ? '系统已自动生成 6 个履约阶段' : 'Создано 6 этапов исполнения заказа'
             );
             navigation.popToTop();
           }}
         >
           <Text style={styles.primaryText}>
-            {isZh ? '提交订单申请 →' : 'Отправить заявку →'}
+            {isZh ? '确认 63-ФЗ 电子签章并下单 →' : 'Подписать (63-ФЗ) и оформить →'}
           </Text>
         </Pressable>
       </ScrollView>

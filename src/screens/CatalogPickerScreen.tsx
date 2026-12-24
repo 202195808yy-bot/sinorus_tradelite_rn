@@ -15,12 +15,14 @@ import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
 import { CATEGORIES, TRANSPORT_META } from '../data/mockData';
 import { THEME } from '../theme/theme';
+import { RBAC } from '../utils/rbac';
 
 type SortKey = 'default' | 'price_asc' | 'lead_asc' | 'moq_asc';
 
 export const CatalogPickerScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const {
     lang,
+    role,
     catalogSkus,
     selectedSku,
     setSelectedSku,
@@ -30,6 +32,8 @@ export const CatalogPickerScreen: React.FC<{ navigation: any }> = ({ navigation 
     refreshLiveData,
   } = useApp();
   const isZh = lang === 'zh';
+  const canCreateRfq = RBAC.canCreateRfq(role);
+  const canSubmitOffer = RBAC.canSubmitOffer(role);
 
   const [query, setQuery] = useState('');
   const [parentCat, setParentCat] = useState<string>('ALL');
@@ -312,17 +316,27 @@ export const CatalogPickerScreen: React.FC<{ navigation: any }> = ({ navigation 
         )}
       </ScrollView>
 
-      {/* Sticky Bottom Action Bar */}
+      {/* Sticky Bottom Action Bar (Role-Aware: R1 -> CreateRFQ, R2 -> SupplierQuote) */}
       <View style={styles.bottomBar}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.selectedLabel}>{isZh ? '已选询价模板' : 'Выбранный SKU'}</Text>
+          <Text style={styles.selectedLabel}>
+            {canCreateRfq
+              ? isZh ? '已选询价商品' : 'Выбранный SKU'
+              : isZh ? '当前目录商品 (HS / ТН ВЭД)' : 'Товар каталога (ТН ВЭД)'}
+          </Text>
           <Text style={styles.selectedTitle} numberOfLines={1}>
             {isZh ? selectedSku.titleZh : selectedSku.titleRu}
           </Text>
         </View>
-        <Pressable style={styles.primaryBtn} onPress={() => navigation.navigate('CreateRFQ')}>
-          <Text style={styles.primaryBtnText}>{isZh ? '发起询价 →' : 'Создать RFQ →'}</Text>
-        </Pressable>
+        {canCreateRfq ? (
+          <Pressable style={styles.primaryBtn} onPress={() => navigation.navigate('CreateRFQ')}>
+            <Text style={styles.primaryBtnText}>{isZh ? '发起询价 →' : 'Создать RFQ →'}</Text>
+          </Pressable>
+        ) : canSubmitOffer ? (
+          <Pressable style={styles.primaryBtn} onPress={() => navigation.navigate('SupplierQuote')}>
+            <Text style={styles.primaryBtnText}>{isZh ? '去提交报价 →' : 'Подать оффер →'}</Text>
+          </Pressable>
+        ) : null}
       </View>
     </SafeAreaView>
   );

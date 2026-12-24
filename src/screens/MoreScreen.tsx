@@ -189,6 +189,7 @@ export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
         <View style={styles.card}>
           <Text style={styles.cardTitle}>{isZh ? '角色专属业务入口与系统合规' : 'Модули по роли и 152-ФЗ'}</Text>
           {[
+            { zh: '📦 中俄商品目录库 (HS / ТН ВЭД)', ru: '📦 Каталог товаров (ТН ВЭД)', route: 'CatalogPicker', show: RBAC.canCreateRfq(role) || RBAC.canSubmitOffer(role) },
             { zh: '💱 跨境实时汇率中心 (CBR)', ru: '💱 Центр курсов валют ЦБ РФ', route: 'FXCenter', show: RBAC.canViewCommercial(role) },
             { zh: '▤ 报关单证中心 (UC-08)', ru: '▤ Таможенные документы (UC-08)', route: 'Documents', show: RBAC.canAccessDocuments(role) },
             { zh: '🧭 物流运输追踪 (UC-09)', ru: '🧭 Трекинг логистики (UC-09)', route: 'Tracking', show: RBAC.canTrackLogistics(role) },

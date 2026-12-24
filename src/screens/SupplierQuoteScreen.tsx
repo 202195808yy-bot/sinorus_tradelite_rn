@@ -46,7 +46,7 @@ export const SupplierQuoteScreen: React.FC<{ navigation: any }> = ({ navigation 
         ? `已向买方提交 ¥ ${price} 正式报价并自动译为俄语`
         : `Оффер ¥ ${price} отправлен с автопереводом RU↔ZH`
     );
-    navigation.navigate('CompareOffers');
+    navigation.goBack();
   };
 
   return (
