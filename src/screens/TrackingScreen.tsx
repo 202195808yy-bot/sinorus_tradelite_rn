@@ -1,5 +1,14 @@
-import React, { useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, RefreshControl } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  View,
+  Text,
+  TextInput,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  RefreshControl,
+  ActivityIndicator,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { feedback } from '../components/FeedbackHost';
 import { HeaderBar } from '../components/HeaderBar';
@@ -7,15 +16,87 @@ import { AccessDeniedCard } from '../components/AccessDeniedCard';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
 import { MOCK_SHIPMENTS, TRANSPORT_META } from '../data/mockData';
+import { localizeApiMessage } from '../i18n/translations';
+import { tradeApi } from '../services/tradeApi';
 import { THEME } from '../theme/theme';
 import { RBAC } from '../utils/rbac';
 
+interface LiveTrackEvent {
+  id: string;
+  location: string;
+  statusCode: string;
+  time: string;
+  source: string;
+}
+
+const STATUS_LABELS: Record<string, { zh: string; ru: string }> = {
+  DEPARTED: { zh: '已装车/发车', ru: 'Отправлено' },
+  IN_TRANSIT: { zh: '干线在途', ru: 'В пути' },
+  BORDER_ARRIVED: { zh: '抵达边境口岸', ru: 'Прибыл на КПП' },
+  CUSTOMS_CLEARED: { zh: '口岸清关放行', ru: 'Таможня пройдена' },
+  DELIVERED: { zh: '目的仓已签收', ru: 'Доставлено на склад' },
+};
+
 export const TrackingScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang, role, shipments, isSyncing, refreshLiveData } = useApp();
+  const { lang, role, shipments, apiOnline, isSyncing, refreshLiveData } = useApp();
   const isZh = lang === 'zh';
+
+  const canDispatch = RBAC.canDispatchShipment(role);
+  const canReportIncident = RBAC.canReportIncident(role);
+  const canUpdateMilestones = role === 'R3_LOGISTICS' || role === 'R4_CUSTOMS' || role === 'R6_ADMIN';
+
   const [batchId, setBatchId] = useState(shipments[0]?.id || MOCK_SHIPMENTS[0].id);
-  const [provider, setProvider] = useState<'rzd' | '17track' | 'cdek' | 'sf'>('rzd');
-  const [trackInput, setTrackInput] = useState('SMGS-2026-1118-8841');
+  const [liveEventsByShipment, setLiveEventsByShipment] = useState<Record<string, LiveTrackEvent[]>>({});
+  const [loadingEvents, setLoadingEvents] = useState(false);
+
+  // R3 / R4 / R6 milestone reporting state
+  const [milestoneLoc, setMilestoneLoc] = useState('');
+  const [milestoneCode, setMilestoneCode] = useState<'IN_TRANSIT' | 'BORDER_ARRIVED' | 'CUSTOMS_CLEARED' | 'DELIVERED'>('BORDER_ARRIVED');
+  const [savingEvent, setSavingEvent] = useState(false);
+
+  // R3 / R4 / R6 carrier API sync state
+  const [provider, setProvider] = useState<'17track' | 'cdek' | 'sf' | 'rzd'>('17track');
+  const [trackInput, setTrackInput] = useState('');
+  const [syncingCarrier, setSyncingCarrier] = useState(false);
+
+  const shp = shipments.find((s) => s.id === batchId) || shipments[0] || MOCK_SHIPMENTS[0];
+  const tm = TRANSPORT_META[shp.mode];
+
+  useEffect(() => {
+    setTrackInput(shp.docRef || '');
+  }, [shp.id, shp.docRef]);
+
+  const loadLiveShipments = useCallback(async () => {
+    if (!apiOnline) return;
+    setLoadingEvents(true);
+    try {
+      const rows = await tradeApi.fetchShipments();
+      if (Array.isArray(rows)) {
+        const map: Record<string, LiveTrackEvent[]> = {};
+        rows.forEach((r: any) => {
+          const evs = Array.isArray(r.events) ? r.events : [];
+          map[String(r.id)] = evs
+            .map((e: any, idx: number) => ({
+              id: String(e.id ?? idx),
+              location: String(e.location || 'Checkpoint'),
+              statusCode: String(e.status_code || 'IN_TRANSIT').toUpperCase(),
+              time: String(e.event_at || '').slice(5, 16).replace('T', ' ') || '—',
+              source: String(e.source || 'mobile'),
+            }))
+            .reverse();
+        });
+        setLiveEventsByShipment(map);
+      }
+    } catch {
+      // Keep fallback timeline offline
+    } finally {
+      setLoadingEvents(false);
+    }
+  }, [apiOnline]);
+
+  useEffect(() => {
+    loadLiveShipments();
+  }, [loadLiveShipments]);
 
   if (!RBAC.canTrackLogistics(role)) {
     return (
@@ -32,16 +113,106 @@ export const TrackingScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
     );
   }
 
-  const shp = shipments.find((s) => s.id === batchId) || shipments[0] || MOCK_SHIPMENTS[0];
-  const tm = TRANSPORT_META[shp.mode];
+  const realEvents = liveEventsByShipment[shp.id] || [];
+  const fallbackEvents: LiveTrackEvent[] = [
+    { id: 'f1', location: isZh ? '哈尔滨国际集装箱中心站' : 'Ж/Д терминал Харбин', statusCode: 'DEPARTED', time: '11-12 08:40', source: 'system' },
+    { id: 'f2', location: isZh ? '满洲里 / 后贝加尔斯克口岸' : 'МАПП Маньчжурия / Забайкальск', statusCode: 'CUSTOMS_CLEARED', time: '11-14 21:15', source: 'system' },
+    { id: 'f3', location: isZh ? '西伯利亚铁路新西伯利亚段' : 'Транссиб (Новосибирск)', statusCode: 'IN_TRANSIT', time: '11-17 09:20', source: 'system' },
+  ];
+  const timeline = realEvents.length > 0 ? realEvents : fallbackEvents;
+  const isDelivered = shp.progressPct >= 100 || timeline.some((e) => e.statusCode === 'DELIVERED');
+  const borderPassed =
+    isDelivered ||
+    shp.progressPct >= 50 ||
+    timeline.some((e) => e.statusCode === 'BORDER_ARRIVED' || e.statusCode === 'CUSTOMS_CLEARED');
+
+  const quickLocations = isZh
+    ? ['满洲里铁路口岸', '后贝加尔斯克换装站', '新西伯利亚干线枢纽', '弗拉基米尔保税仓']
+    : ['КПП Маньчжурия', 'Забайкальск (перегруз)', 'Новосибирск (Транссиб)', 'Склад Владимир'];
+
+  const handleAddMilestone = async () => {
+    const loc = milestoneLoc.trim() || quickLocations[0];
+    const numId = Number(shp.id);
+    setSavingEvent(true);
+    try {
+      if (apiOnline && !Number.isNaN(numId)) {
+        await tradeApi.addTrackingEvent(numId, { location: loc, status_code: milestoneCode });
+        await loadLiveShipments();
+        await refreshLiveData();
+      } else {
+        setLiveEventsByShipment((prev) => ({
+          ...prev,
+          [shp.id]: [
+            {
+              id: `local-${Date.now()}`,
+              location: loc,
+              statusCode: milestoneCode,
+              time: new Date().toISOString().slice(5, 16).replace('T', ' '),
+              source: 'mobile',
+            },
+            ...(prev[shp.id] || fallbackEvents),
+          ],
+        }));
+      }
+      setMilestoneLoc('');
+      feedback.toast(
+        'success',
+        isZh ? '轨迹节点已上报' : 'Событие трекинга добавлено',
+        `${loc} · ${isZh ? STATUS_LABELS[milestoneCode]?.zh : STATUS_LABELS[milestoneCode]?.ru}`
+      );
+    } catch (err: any) {
+      const msg = err?.response?.data?.detail || err?.message || '';
+      feedback.toast('error', isZh ? '上报失败' : 'Ошибка сохранения', localizeApiMessage(String(msg), lang));
+    } finally {
+      setSavingEvent(false);
+    }
+  };
+
+  const handleCarrierSync = async () => {
+    const code = trackInput.trim();
+    if (!code) {
+      feedback.toast('warning', isZh ? '请输入运单号' : 'Введите трек-номер');
+      return;
+    }
+    const numId = Number(shp.id);
+    setSyncingCarrier(true);
+    try {
+      if (apiOnline && !Number.isNaN(numId)) {
+        const res = await tradeApi.syncCarrierTracking(numId, provider, code);
+        await loadLiveShipments();
+        feedback.toast(
+          res?.synced ? 'success' : 'info',
+          res?.synced ? (isZh ? '轨迹已同步' : 'Трекинг синхронизирован') : isZh ? '运单号已绑定' : 'Трек-номер привязан',
+          localizeApiMessage(String(res?.detail || `${provider.toUpperCase()} · ${code}`), lang)
+        );
+      } else {
+        feedback.toast('info', isZh ? '离线模式：运单号已暂存' : 'Офлайн: трек сохранён', `${provider.toUpperCase()} · ${code}`);
+      }
+    } catch (err: any) {
+      const msg = err?.response?.data?.detail || err?.message || '';
+      feedback.toast('error', isZh ? '同步失败' : 'Ошибка синхронизации', localizeApiMessage(String(msg), lang));
+    } finally {
+      setSyncingCarrier(false);
+    }
+  };
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
       <HeaderBar title={isZh ? '多式联运跟踪' : 'Отслеживание груза'} onBack={() => navigation.goBack()} />
       <ScrollView
         contentContainerStyle={styles.body}
-        refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={refreshLiveData} />}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            refreshing={isSyncing || loadingEvents}
+            onRefresh={async () => {
+              await refreshLiveData();
+              await loadLiveShipments();
+            }}
+          />
+        }
       >
+        {/* Batch Selector Chips */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
           {shipments.map((s) => {
             const m = TRANSPORT_META[s.mode];
@@ -49,78 +220,166 @@ export const TrackingScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
             return (
               <Pressable key={s.id} style={[styles.chip, act && styles.chipActive]} onPress={() => setBatchId(s.id)}>
                 <Text style={[styles.chipText, act && styles.chipTextActive]}>
-                  {isZh ? `第 ${s.batchIndex} 批 · ${m.icon} ${m.zh} (${s.progressPct}%)` : `Партия ${s.batchIndex} · ${m.icon} ${m.ru} (${s.progressPct}%)`}
+                  {isZh
+                    ? `第 ${s.batchIndex} 批 · ${m.icon} ${m.zh} (${s.progressPct}%)`
+                    : `Партия ${s.batchIndex} · ${m.icon} ${m.ru} (${s.progressPct}%)`}
                 </Text>
               </Pressable>
             );
           })}
-          <Pressable style={[styles.chip, { backgroundColor: THEME.colors.highlightBg }]} onPress={() => navigation.navigate('ShipmentDispatch')}>
-            <Text style={[styles.chipText, { color: THEME.colors.primary }]}>{isZh ? '+ 新增批次' : '+ Партия'}</Text>
-          </Pressable>
+          {canDispatch && (
+            <Pressable
+              style={[styles.chip, { backgroundColor: THEME.colors.highlightBg, borderColor: THEME.colors.highlightBorder }]}
+              onPress={() => navigation.navigate('ShipmentDispatch')}
+            >
+              <Text style={[styles.chipText, { color: THEME.colors.primary }]}>{isZh ? '+ 新增批次' : '+ Партия'}</Text>
+            </Pressable>
+          )}
         </ScrollView>
 
+        {/* Route & Corridor Summary Card */}
         <View style={styles.routeCard}>
           <View style={styles.rowBetween}>
-            <StatusPill label={`${tm.icon} ${isZh ? tm.zh : tm.ru} · ${shp.vehicleOrContainer}`} variant="rail" />
+            <Pressable onPress={() => navigation.navigate('OrderDetail', { orderNo: shp.orderNo })}>
+              <Text style={styles.orderLink}>📦 {shp.orderNo} →</Text>
+            </Pressable>
             <StatusPill label={shp.docRef} variant="neutral" />
           </View>
-          <View style={styles.corridor}>
-            <View style={styles.node}><View style={[styles.dot, { backgroundColor: THEME.colors.success }]} /><Text style={styles.city}>{isZh ? '哈尔滨' : 'Харбин'}</Text></View>
-            <View style={[styles.line, { backgroundColor: THEME.colors.rail }]} />
-            <View style={styles.node}><View style={[styles.dot, { backgroundColor: THEME.colors.success }]} /><Text style={styles.city}>{isZh ? '满洲里/后贝加尔' : 'Забайкальск'}</Text></View>
-            <View style={[styles.line, { backgroundColor: THEME.colors.border }]} />
-            <View style={styles.node}><View style={[styles.dot, { backgroundColor: THEME.colors.border }]} /><Text style={styles.city}>{isZh ? '弗拉基米尔' : 'Владимир'}</Text></View>
-          </View>
+
           <View style={styles.rowBetween}>
-            <Text style={styles.eta}>ETA: {shp.eta} · {shp.progressPct}%</Text>
-            <Pressable onPress={() => navigation.navigate('Incidents')}>
-              <Text style={styles.incLink}>{isZh ? '上报异常 →' : 'Инцидент →'}</Text>
-            </Pressable>
+            <StatusPill label={`${tm.icon} ${isZh ? tm.zh : tm.ru} · ${shp.vehicleOrContainer}`} variant="rail" />
+            <Text style={styles.qtyText}>
+              {isZh ? `承运：${shp.carrierZh}` : shp.carrierRu}
+            </Text>
           </View>
-        </View>
 
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>{isZh ? '干线与口岸清关时间线' : 'История перемещений и таможни'}</Text>
-          {[
-            { done: true, zh: '已发车 · 哈尔滨国际集装箱中心站', ru: 'Отправлен · Ж/Д терминал Харбин', tm: '11-12 08:40' },
-            { done: true, zh: '口岸换装放行 · 满洲里 / 后贝加尔斯克', ru: 'Граница пройдена · Маньчжурия / Забайкальск', tm: '11-14 21:15' },
-            { cur: true, zh: '俄境内干线在途 · 西伯利亚铁路新西伯利亚段', ru: 'В пути по РФ · Транссиб (Новосибирск)', tm: '11-17 09:20' },
-            { zh: '待送达 · 弗拉基米尔保税仓验货签收', ru: 'Приёмка на складе во Владимире', tm: `ETA ${shp.eta}` },
-          ].map((ev, i) => (
-            <View key={i} style={styles.evRow}>
-              <View style={[styles.evDot, { backgroundColor: ev.done ? THEME.colors.success : ev.cur ? THEME.colors.rail : THEME.colors.border }]} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.evTitle}>{isZh ? ev.zh : ev.ru}</Text>
-                <Text style={styles.evTime}>{ev.tm}</Text>
-              </View>
+          <View style={styles.corridor}>
+            <View style={styles.node}>
+              <View style={[styles.dot, { backgroundColor: THEME.colors.success }]} />
+              <Text style={styles.city}>{isZh ? '始发发运' : 'Отгрузка'}</Text>
             </View>
-          ))}
-        </View>
+            <View style={[styles.line, { backgroundColor: borderPassed ? THEME.colors.success : THEME.colors.border }]} />
+            <View style={styles.node}>
+              <View style={[styles.dot, { backgroundColor: borderPassed ? THEME.colors.success : THEME.colors.border }]} />
+              <Text style={styles.city}>{isZh ? '中俄口岸' : 'КПП РФ/КНР'}</Text>
+            </View>
+            <View style={[styles.line, { backgroundColor: isDelivered ? THEME.colors.success : THEME.colors.border }]} />
+            <View style={styles.node}>
+              <View style={[styles.dot, { backgroundColor: isDelivered ? THEME.colors.success : THEME.colors.border }]} />
+              <Text style={styles.city}>{isZh ? '目的仓签收' : 'Склад РФ'}</Text>
+            </View>
+          </View>
 
-        <View style={[styles.card, { borderColor: THEME.colors.highlightBorder }]}>
-          <Text style={styles.cardTitle}>{isZh ? '第三方运单接口同步 (R3 / R4)' : 'Синхронизация API перевозчиков (R3 / R4)'}</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-            {[
-              { k: 'rzd', zh: '俄铁/班列', ru: 'РЖД / ЖД' },
-              { k: '17track', zh: '17TRACK', ru: '17TRACK' },
-              { k: 'cdek', zh: 'CDEK 俄境', ru: 'СДЭК' },
-              { k: 'sf', zh: '顺丰国际', ru: 'SF Express' },
-            ].map((p) => (
-              <Pressable key={p.k} style={[styles.chip, provider === p.k && styles.chipActive]} onPress={() => setProvider(p.k as any)}>
-                <Text style={[styles.chipText, provider === p.k && styles.chipTextActive]}>{isZh ? p.zh : p.ru}</Text>
+          <View style={styles.rowBetween}>
+            <Text style={styles.eta}>
+              {isDelivered
+                ? isZh ? '✓ 已送达签收 · 100%' : '✓ Доставлено · 100%'
+                : `ETA: ${shp.eta} · ${shp.progressPct}%`}
+            </Text>
+            {canReportIncident && (
+              <Pressable onPress={() => navigation.navigate('Incidents', { orderNo: shp.orderNo })}>
+                <Text style={styles.incLink}>{isZh ? '上报异常 →' : 'Инцидент →'}</Text>
               </Pressable>
-            ))}
-          </ScrollView>
-          <View style={styles.syncRow}>
-            <TextInput style={[styles.input, { flex: 1 }]} value={trackInput} onChangeText={setTrackInput} />
-            <Pressable
-              style={styles.syncBtn}
-              onPress={() => feedback.toast('info', isZh ? '接口同步已触发' : 'Синхронизация API', `${provider.toUpperCase()} · ${trackInput}`)}
-            >
-              <Text style={styles.syncBtnText}>{isZh ? '接口同步' : 'Синхр.'}</Text>
-            </Pressable>
+            )}
           </View>
         </View>
+
+        {/* Live Tracking Timeline */}
+        <View style={styles.card}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.cardTitle}>
+              {isZh ? `干线与口岸清关时间线 (${timeline.length})` : `История перемещений (${timeline.length})`}
+            </Text>
+            {loadingEvents && <ActivityIndicator size="small" color={THEME.colors.primary} />}
+          </View>
+          {timeline.map((ev, i) => {
+            const label = STATUS_LABELS[ev.statusCode];
+            const titleStr = label ? (isZh ? label.zh : label.ru) : ev.statusCode;
+            const isTop = i === 0;
+            return (
+              <View key={ev.id} style={styles.evRow}>
+                <View
+                  style={[
+                    styles.evDot,
+                    { backgroundColor: ev.statusCode === 'DELIVERED' || !isTop ? THEME.colors.success : THEME.colors.rail },
+                  ]}
+                />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.evTitle}>{titleStr} · {ev.location}</Text>
+                  <Text style={styles.evTime}>{ev.time}</Text>
+                </View>
+              </View>
+            );
+          })}
+        </View>
+
+        {/* R3 / R4 / R6 Only: Report New Checkpoint Milestone (real /add_event/ API) */}
+        {canUpdateMilestones && (
+          <View style={[styles.card, { borderColor: THEME.colors.highlightBorder }]}>
+            <Text style={styles.cardTitle}>
+              📍 {isZh ? '上报口岸与轨迹节点 (R3 / R4)' : 'Отметить точку маршрута (R3 / R4)'}
+            </Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+              {(['IN_TRANSIT', 'BORDER_ARRIVED', 'CUSTOMS_CLEARED', 'DELIVERED'] as const).map((st) => (
+                <Pressable
+                  key={st}
+                  style={[styles.chip, milestoneCode === st && styles.chipActive]}
+                  onPress={() => setMilestoneCode(st)}
+                >
+                  <Text style={[styles.chipText, milestoneCode === st && styles.chipTextActive]}>
+                    {isZh ? STATUS_LABELS[st].zh : STATUS_LABELS[st].ru}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+              {quickLocations.map((loc) => (
+                <Pressable key={loc} style={styles.locChip} onPress={() => setMilestoneLoc(loc)}>
+                  <Text style={styles.locChipText}>+ {loc}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            <View style={styles.syncRow}>
+              <TextInput
+                style={[styles.input, { flex: 1 }]}
+                value={milestoneLoc}
+                onChangeText={setMilestoneLoc}
+                placeholder={isZh ? '输入口岸、车站或仓库名称…' : 'Введите КПП, станцию или склад…'}
+                placeholderTextColor={THEME.colors.textMuted}
+              />
+              <Pressable style={[styles.syncBtn, savingEvent && { opacity: 0.6 }]} disabled={savingEvent} onPress={handleAddMilestone}>
+                <Text style={styles.syncBtnText}>{savingEvent ? '…' : isZh ? '上报节点' : 'Сохранить'}</Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
+
+        {/* R3 / R4 / R6 Only: Third-party Carrier API Sync (real /sync_carrier/ API) */}
+        {canUpdateMilestones && (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>
+              🔄 {isZh ? '第三方运单接口同步 (R3 / R4)' : 'Синхронизация API перевозчиков (R3 / R4)'}
+            </Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+              {[
+                { k: '17track', zh: '17TRACK', ru: '17TRACK' },
+                { k: 'cdek', zh: 'CDEK 俄境', ru: 'СДЭК' },
+                { k: 'sf', zh: '顺丰国际', ru: 'SF Express' },
+                { k: 'rzd', zh: '俄铁/班列', ru: 'РЖД / ЖД' },
+              ].map((p) => (
+                <Pressable key={p.k} style={[styles.chip, provider === p.k && styles.chipActive]} onPress={() => setProvider(p.k as any)}>
+                  <Text style={[styles.chipText, provider === p.k && styles.chipTextActive]}>{isZh ? p.zh : p.ru}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            <View style={styles.syncRow}>
+              <TextInput style={[styles.input, { flex: 1 }]} value={trackInput} onChangeText={setTrackInput} />
+              <Pressable style={[styles.syncBtn, syncingCarrier && { opacity: 0.6 }]} disabled={syncingCarrier} onPress={handleCarrierSync}>
+                <Text style={styles.syncBtnText}>{syncingCarrier ? '…' : isZh ? '接口同步' : 'Синхр.'}</Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -134,9 +393,13 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: THEME.colors.rail, borderColor: THEME.colors.rail },
   chipText: { fontSize: 12, fontWeight: '700', color: THEME.colors.textSecondary },
   chipTextActive: { color: '#FFFFFF' },
-  routeCard: { backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.highlightBorder, borderRadius: 14, padding: 14, gap: 12 },
+  locChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border },
+  locChipText: { fontSize: 11, fontWeight: '600', color: THEME.colors.textSecondary },
+  routeCard: { backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.highlightBorder, borderRadius: 14, padding: 14, gap: 10 },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 },
-  corridor: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8 },
+  orderLink: { fontSize: 13, fontWeight: '800', color: THEME.colors.primary },
+  qtyText: { fontSize: 11.5, color: THEME.colors.textSecondary, flexShrink: 1, textAlign: 'right' },
+  corridor: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6 },
   node: { alignItems: 'center', gap: 4 },
   dot: { width: 12, height: 12, borderRadius: 6 },
   city: { fontSize: 10.5, fontWeight: '700', color: THEME.colors.text },
@@ -150,7 +413,7 @@ const styles = StyleSheet.create({
   evTitle: { fontSize: 12.5, fontWeight: '700', color: THEME.colors.text },
   evTime: { fontSize: 11, color: THEME.colors.textSecondary },
   syncRow: { flexDirection: 'row', gap: 8 },
-  input: { backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 10, paddingHorizontal: 10, minHeight: 40, fontSize: 12.5 },
+  input: { backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 10, paddingHorizontal: 10, minHeight: 40, fontSize: 12.5, color: THEME.colors.text },
   syncBtn: { backgroundColor: THEME.colors.primary, borderRadius: 10, paddingHorizontal: 14, justifyContent: 'center' },
   syncBtnText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '700' },
 });

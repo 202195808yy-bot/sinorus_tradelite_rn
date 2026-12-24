@@ -225,6 +225,14 @@ export const tradeApi = {
     return res.data;
   },
 
+  async syncCarrierTracking(shipmentId: number, provider: string, trackingNo: string) {
+    const res = await apiClient.post(`/shipments/${shipmentId}/sync_carrier/`, {
+      provider,
+      tracking_no: trackingNo,
+    });
+    return res.data;
+  },
+
   async fetchIncidents() {
     const res = await apiClient.get('/incidents/');
     return Array.isArray(res.data) ? res.data : res.data?.results || [];
