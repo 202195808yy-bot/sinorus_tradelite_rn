@@ -4,14 +4,34 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
-import { FX_RATES, MOCK_PAYMENTS } from '../data/mockData';
+import { FX_RATES } from '../data/mockData';
+import { getRoleLabel } from '../i18n/translations';
 import { THEME } from '../theme/theme';
+import { RBAC } from '../utils/rbac';
 
 export const PaymentsScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang, payments, fxRates, isSyncing, refreshLiveData, submitPaymentProof, confirmPayment } = useApp();
+  const { lang, role, payments, fxRates, isSyncing, refreshLiveData, submitPaymentProof, confirmPayment } = useApp();
   const isZh = lang === 'zh';
   const [filter, setFilter] = useState<'all' | 'pending' | 'submitted' | 'freight'>('all');
   const [refInput, setRefInput] = useState('CIPS-20261118-90421');
+
+  if (!RBAC.canAccessPayments(role)) {
+    return (
+      <SafeAreaView style={styles.root} edges={['top']}>
+        <HeaderBar title={isZh ? '结算与跨境对账' : 'Расчёты и сверка'} onBack={() => navigation.goBack()} />
+        <View style={{ padding: 24, gap: 12 }}>
+          <View style={styles.card}>
+            <Text style={styles.invTitle}>🔒 {isZh ? '无权访问跨境结算模块' : 'Доступ к расчётам ограничен'}</Text>
+            <Text style={styles.meta}>
+              {isZh
+                ? `当前角色为「${getRoleLabel(role, lang)}」。根据企业 RBAC 分工：仅 R1 采购商（提交付款凭证）、R5 财务（核销确认）与 R6 管理员可访问商业结算数据。`
+                : `Текущая роль: ${getRoleLabel(role, lang)}. По матрице RBAC доступ к расчётам разрешён только R1 (покупатель), R5 (финансы) и R6 (админ).`}
+            </Text>
+          </View>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   const items = payments.filter((p) => {
     if (filter === 'all') return true;
@@ -90,7 +110,7 @@ export const PaymentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
               </Text>
               {p.bankRef ? <Text style={styles.refText}>{p.channel}: {p.bankRef}</Text> : null}
 
-              {p.status === 'submitted' && (
+              {p.status === 'submitted' && RBAC.canConfirmPayment(role) && (
                 <View style={styles.btnRow}>
                   <Pressable
                     style={[styles.actionBtn, { backgroundColor: THEME.colors.success, flex: 2 }]}
@@ -110,7 +130,13 @@ export const PaymentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
                 </View>
               )}
 
-              {p.status === 'pending' && (
+              {p.status === 'submitted' && !RBAC.canConfirmPayment(role) && (
+                <Text style={styles.meta}>
+                  {isZh ? '⏳ 已提交水单，等待卖方财务 (R5) 确认到账' : '⏳ Платёж отправлен, ожидание подтверждения финансиста R5'}
+                </Text>
+              )}
+
+              {p.status === 'pending' && RBAC.canSubmitPayment(role) && (
                 <View style={styles.btnRow}>
                   <TextInput style={[styles.input, { flex: 1 }]} value={refInput} onChangeText={setRefInput} placeholder="CIPS / SWIFT" />
                   <Pressable

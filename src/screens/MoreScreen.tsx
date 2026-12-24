@@ -7,6 +7,7 @@ import { useApp } from '../context/AppContext';
 import { getPermissionLabel, getRoleLabel, localizeApiMessage } from '../i18n/translations';
 import { storage } from '../services/storage';
 import { THEME } from '../theme/theme';
+import { RBAC } from '../utils/rbac';
 
 export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const {
@@ -178,19 +179,21 @@ export const MoreScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
         </View>
 
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>{isZh ? '核心业务入口与系统合规' : 'Модули и соответствие 152-ФЗ'}</Text>
+          <Text style={styles.cardTitle}>{isZh ? '角色专属业务入口与系统合规' : 'Модули по роли и 152-ФЗ'}</Text>
           {[
-            { zh: '💱 跨境实时汇率中心 (CBR)', ru: '💱 Центр курсов валют ЦБ РФ', route: 'FXCenter' },
-            { zh: '▤ 报关单证中心 (3-Tab)', ru: '▤ Таможенные документы', route: 'Documents' },
-            { zh: '💳 跨境结算与运费对账', ru: '💳 Расчёты CIPS / SWIFT', route: 'Payments' },
-            { zh: '⚠ 异常上报与纠纷中心', ru: '⚠ Инциденты и риски', route: 'Incidents' },
-            { zh: `⇅ 离线同步队列 (${pendingCount} 待处理)`, ru: `⇅ Офлайн-очередь (${pendingCount})`, route: 'OfflineSync' },
-          ].map((item) => (
-            <Pressable key={item.route} style={styles.menuRow} onPress={() => navigation.navigate(item.route)}>
-              <Text style={styles.menuText}>{isZh ? item.zh : item.ru}</Text>
-              <Text style={styles.arrow}>→</Text>
-            </Pressable>
-          ))}
+            { zh: '💱 跨境实时汇率中心 (CBR)', ru: '💱 Центр курсов валют ЦБ РФ', route: 'FXCenter', show: RBAC.canViewCommercial(role) },
+            { zh: '▤ 报关单证中心 (3-Tab)', ru: '▤ Таможенные документы', route: 'Documents', show: RBAC.canViewDocuments(role) },
+            { zh: '💳 跨境结算与运费对账', ru: '💳 Расчёты CIPS / SWIFT', route: 'Payments', show: RBAC.canAccessPayments(role) },
+            { zh: '⚠ 异常上报与纠纷中心', ru: '⚠ Инциденты и риски', route: 'Incidents', show: role !== 'R5_FINANCE' },
+            { zh: `⇅ 离线同步队列 (${pendingCount} 待处理)`, ru: `⇅ Офлайн-очередь (${pendingCount})`, route: 'OfflineSync', show: RBAC.canUseOfflineSync(role) },
+          ]
+            .filter((item) => item.show)
+            .map((item) => (
+              <Pressable key={item.route} style={styles.menuRow} onPress={() => navigation.navigate(item.route)}>
+                <Text style={styles.menuText}>{isZh ? item.zh : item.ru}</Text>
+                <Text style={styles.arrow}>→</Text>
+              </Pressable>
+            ))}
         </View>
 
         <View style={styles.card}>

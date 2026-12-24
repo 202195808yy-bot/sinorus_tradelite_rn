@@ -7,6 +7,7 @@ import { useApp } from '../context/AppContext';
 import { CATEGORIES, TRANSPORT_META } from '../data/mockData';
 import { THEME } from '../theme/theme';
 import { Incoterms, TransportMode } from '../types/models';
+import { RBAC } from '../utils/rbac';
 
 type SortKey = 'default' | 'amount_desc' | 'amount_asc' | 'progress_desc';
 
@@ -23,8 +24,10 @@ function formatCompactRub(rub: number, isZh: boolean): string {
 }
 
 export const OrdersScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang, orders, fxRates, isSyncing, refreshLiveData } = useApp();
+  const { lang, role, orders, fxRates, isSyncing, refreshLiveData } = useApp();
   const isZh = lang === 'zh';
+  const canCommercial = RBAC.canViewCommercial(role);
+  const canRfq = RBAC.canCreateRfq(role);
 
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -136,9 +139,11 @@ export const OrdersScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
               ⚙ {activeAdvCount > 0 ? `${isZh ? '筛选' : 'Фильтр'}(${activeAdvCount})` : isZh ? '筛选' : 'Фильтр'}
             </Text>
           </Pressable>
-          <Pressable style={styles.newBtn} onPress={() => navigation.navigate('CatalogPicker')}>
-            <Text style={styles.newBtnText}>{isZh ? '+ 选品' : '+ SKU'}</Text>
-          </Pressable>
+          {canRfq && (
+            <Pressable style={styles.newBtn} onPress={() => navigation.navigate('CatalogPicker')}>
+              <Text style={styles.newBtnText}>{isZh ? '+ 选品' : '+ SKU'}</Text>
+            </Pressable>
+          )}
         </View>
 
         {/* Dimension 1: Status Filter Chips with Live Counts */}
@@ -253,9 +258,13 @@ export const OrdersScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
         {/* Live Search Result Summary Bar */}
         <View style={styles.summaryBar}>
           <Text style={styles.summaryText} numberOfLines={1}>
-            {isZh
-              ? `命中 ${filtered.length} 笔 · ¥ ${totalFilteredCny.toLocaleString('en-US')}（${formatCompactRub(totalFilteredCny * fxRates.cnyToRub, true)}）`
-              : `Найдено: ${filtered.length} · ¥ ${totalFilteredCny.toLocaleString('en-US')} (${formatCompactRub(totalFilteredCny * fxRates.cnyToRub, false)})`}
+            {canCommercial
+              ? isZh
+                ? `命中 ${filtered.length} 笔 · ¥ ${totalFilteredCny.toLocaleString('en-US')}（${formatCompactRub(totalFilteredCny * fxRates.cnyToRub, true)}）`
+                : `Найдено: ${filtered.length} · ¥ ${totalFilteredCny.toLocaleString('en-US')} (${formatCompactRub(totalFilteredCny * fxRates.cnyToRub, false)})`
+              : isZh
+              ? `命中 ${filtered.length} 笔订单（商业金额已按角色权限脱敏）`
+              : `Найдено заказов: ${filtered.length} (суммы скрыты по RBAC)`}
           </Text>
           {hasAnyFilter && (
             <Pressable onPress={resetAll}>
@@ -290,10 +299,12 @@ export const OrdersScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                 <Text style={styles.ordMeta}>
                   {ord.incoterms} · ETA {ord.eta} · {isZh ? `阶段 ${ord.stageCurrent}/${ord.stageTotal}` : `Этап ${ord.stageCurrent}/${ord.stageTotal}`}
                 </Text>
-                <View style={{ alignItems: 'flex-end' }}>
-                  <Text style={styles.amount}>¥ {ord.amountCny.toLocaleString('en-US')}</Text>
-                  <Text style={styles.rubSub}>{formatCompactRub(ord.amountCny * fxRates.cnyToRub, isZh)}</Text>
-                </View>
+                {canCommercial && (
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <Text style={styles.amount}>¥ {ord.amountCny.toLocaleString('en-US')}</Text>
+                    <Text style={styles.rubSub}>{formatCompactRub(ord.amountCny * fxRates.cnyToRub, isZh)}</Text>
+                  </View>
+                )}
               </View>
               <View style={styles.track}>
                 <View

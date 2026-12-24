@@ -4,14 +4,18 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill, PillVariant } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
-import { MOCK_DOCUMENTS } from '../data/mockData';
+import { getRoleLabel } from '../i18n/translations';
 import { THEME } from '../theme/theme';
+import { RBAC } from '../utils/rbac';
 
 export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang, documents, isSyncing, refreshLiveData } = useApp();
+  const { lang, role, documents, isSyncing, refreshLiveData } = useApp();
   const isZh = lang === 'zh';
+  const canUpload = RBAC.canUploadDocuments(role);
+  const canVerify = RBAC.canVerifyDocuments(role);
   const [tab, setTab] = useState<'list' | 'matrix' | 'upload'>('list');
   const [filter, setFilter] = useState<'all' | 'missing' | 'expiring' | 'pending'>('all');
+  const [verifiedIds, setVerifiedIds] = useState<string[]>([]);
 
   const docs = documents.filter((d) => filter === 'all' || d.status === filter);
 
@@ -28,17 +32,19 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
 
       <View style={styles.tabBar}>
         {[
-          { k: 'list', zh: '单证列表 (4)', ru: 'Список (4)' },
-          { k: 'matrix', zh: '完整性矩阵', ru: 'Комплектность' },
-          { k: 'upload', zh: '📷 拍照上传', ru: '📷 Загрузка' },
-        ].map((tb) => {
-          const act = tab === tb.k;
-          return (
-            <Pressable key={tb.k} style={[styles.tabItem, act && styles.tabItemActive]} onPress={() => setTab(tb.k as any)}>
-              <Text style={[styles.tabText, act && styles.tabTextActive]}>{isZh ? tb.zh : tb.ru}</Text>
-            </Pressable>
-          );
-        })}
+          { k: 'list', zh: `单证列表 (${documents.length})`, ru: `Список (${documents.length})`, show: true },
+          { k: 'matrix', zh: '完整性矩阵', ru: 'Комплектность', show: true },
+          { k: 'upload', zh: '📷 拍照上传', ru: '📷 Загрузка', show: canUpload },
+        ]
+          .filter((tb) => tb.show)
+          .map((tb) => {
+            const act = tab === tb.k;
+            return (
+              <Pressable key={tb.k} style={[styles.tabItem, act && styles.tabItemActive]} onPress={() => setTab(tb.k as any)}>
+                <Text style={[styles.tabText, act && styles.tabTextActive]}>{isZh ? tb.zh : tb.ru}</Text>
+              </Pressable>
+            );
+          })}
       </View>
 
       <ScrollView
@@ -47,7 +53,12 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
       >
         <View style={styles.orderStrip}>
           <Text style={styles.orderStripText}>
-            {isZh ? '当前订单：TR-2026-0418 · 🚂 中俄铁路（必传 SMGS）' : 'Заказ: TR-2026-0418 · 🚂 Ж/Д (нужна СМГС)'}
+            🔒 {getRoleLabel(role, lang)} ·{' '}
+            {canVerify
+              ? isZh ? '权限：审核/验真/放行报关单证' : 'Права: проверка и верификация R4'
+              : canUpload
+              ? isZh ? '权限：上传本方责任单证（不可自审）' : 'Права: загрузка своих документов'
+              : isZh ? '权限：只读查阅商业单证（不可上传/审核）' : 'Права: только просмотр документов'}
           </Text>
         </View>
 
@@ -78,15 +89,16 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
         </ScrollView>
 
         {docs.map((d) => {
-          const b = badgeFor(d.status);
+          const effStatus = verifiedIds.includes(d.id) ? 'verified' : d.status;
+          const b = badgeFor(effStatus);
           return (
-            <View key={d.id} style={[styles.card, d.status === 'missing' && { borderColor: '#FECACA' }]}>
+            <View key={d.id} style={[styles.card, effStatus === 'missing' && { borderColor: '#FECACA' }]}>
               <View style={styles.rowBetween}>
                 <Text style={styles.docTitle}>{isZh ? d.titleZh : d.titleRu}</Text>
                 <StatusPill label={b.label} variant={b.variant} />
               </View>
               <Text style={styles.docMeta}>
-                {d.status === 'missing'
+                {effStatus === 'missing'
                   ? isZh
                     ? '本单为 🚂 铁路运输，清关必传 SMGS 运单'
                     : 'Обязательно для 🚂 Ж/Д таможенной очистки'
@@ -94,29 +106,58 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
               </Text>
               <View style={styles.rowBetween}>
                 <Text style={styles.ownerText}>{isZh ? `责任方：${d.ownerZh}` : `Ответств.: ${d.ownerRu}`}</Text>
-                <Pressable
-                  style={styles.smallBtn}
-                  onPress={() =>
-                    Alert.alert(isZh ? '单证操作' : 'Документ', isZh ? `已打开/触发 ${d.titleZh}` : `Открыто: ${d.titleRu}`)
-                  }
-                >
-                  <Text style={styles.smallBtnText}>
-                    {d.status === 'missing' ? (isZh ? '立即上传' : 'Загрузить') : isZh ? '离线预览' : 'Открыть'}
-                  </Text>
-                </Pressable>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  {effStatus === 'pending' && canVerify && (
+                    <Pressable
+                      style={[styles.smallBtn, { backgroundColor: THEME.colors.successBg }]}
+                      onPress={() => {
+                        setVerifiedIds((prev) => [...prev, d.id]);
+                        Alert.alert(
+                          isZh ? '报关单证已核验通过' : 'Документ проверен',
+                          isZh ? `已通过 R4 报关核验：${d.titleZh}` : `Верифицирован: ${d.titleRu}`
+                        );
+                      }}
+                    >
+                      <Text style={[styles.smallBtnText, { color: THEME.colors.success }]}>
+                        {isZh ? '✓ 审核通过' : '✓ Проверить'}
+                      </Text>
+                    </Pressable>
+                  )}
+                  {effStatus === 'missing' && canUpload ? (
+                    <Pressable
+                      style={styles.smallBtn}
+                      onPress={() =>
+                        Alert.alert(isZh ? '上传单证' : 'Загрузка', isZh ? `正在上传 ${d.titleZh}` : `Загрузка: ${d.titleRu}`)
+                      }
+                    >
+                      <Text style={styles.smallBtnText}>{isZh ? '立即上传' : 'Загрузить'}</Text>
+                    </Pressable>
+                  ) : (
+                    <Pressable
+                      style={styles.smallBtn}
+                      onPress={() =>
+                        Alert.alert(isZh ? '只读预览' : 'Просмотр', `${d.filename} · SHA-256 ✓`)
+                      }
+                    >
+                      <Text style={styles.smallBtnText}>{isZh ? '预览' : 'Открыть'}</Text>
+                    </Pressable>
+                  )}
+                </View>
               </View>
             </View>
           );
         })}
 
-        <Pressable
-          style={styles.primaryBtn}
-          onPress={() => Alert.alert(isZh ? '拍照上传单证' : 'Загрузка документа', isZh ? '将自动计算 SHA-256 校验值并缓存离线。' : 'SHA-256 расчёт и офлайн-кэширование.')}
-        >
-          <Text style={styles.primaryBtnText}>
-            {isZh ? '📷 拍摄 / 上传单证（自动 SHA-256 验签）' : '📷 Сфотографировать / Загрузить (SHA-256)'}
-          </Text>
-        </Pressable>
+        {canUpload && (
+          <Pressable
+            style={styles.primaryBtn}
+            onPress={() => Alert.alert(isZh ? '拍照上传单证' : 'Загрузка документа', isZh ? '将自动计算 SHA-256 校验值并缓存离线。' : 'SHA-256 расчёт и офлайн-кэширование.')}
+          >
+            <Text style={styles.primaryBtnText}>
+              {isZh ? '📷 拍摄 / 上传单证（自动 SHA-256 验签）' : '📷 Сфотографировать / Загрузить (SHA-256)'}
+            </Text>
+          </Pressable>
+        )}
       </ScrollView>
     </SafeAreaView>
   );

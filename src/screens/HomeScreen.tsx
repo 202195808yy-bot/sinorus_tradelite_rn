@@ -7,6 +7,7 @@ import { useApp } from '../context/AppContext';
 import { getRoleLabel, localizeApiMessage } from '../i18n/translations';
 import { THEME } from '../theme/theme';
 import { TodoCategoryKey, UserRole } from '../types/models';
+import { RBAC } from '../utils/rbac';
 import { buildCategorizedTodos } from '../utils/todoBuilder';
 
 type TodoCategory = 'all' | TodoCategoryKey;
@@ -58,17 +59,17 @@ function getQuickActionsForRole(role: UserRole, pendingSync: number): QuickActio
       ];
     case 'R4_CUSTOMS':
       return [
-        { ic: '▤', zh: '报关单证', ru: 'Документы', route: 'Documents', bg: THEME.colors.highlightBg },
+        { ic: '▤', zh: '报关核验', ru: 'Проверка док.', route: 'Documents', bg: THEME.colors.highlightBg },
+        { ic: '⊞', zh: '口岸扫码', ru: 'Сканер КПП', route: 'Scanner', bg: THEME.colors.successBg },
         { ic: '🧭', zh: '物流跟踪', ru: 'Трекинг', route: 'Tracking', bg: THEME.colors.railBg },
-        { ic: '⚠', zh: '异常核查', ru: 'Риски', route: 'Incidents', bg: THEME.colors.errorBg },
-        { ic: '💱', zh: '实时汇率', ru: 'Курсы', route: 'FXCenter', bg: THEME.colors.successBg },
+        { ic: '⚠', zh: '查验异常', ru: 'Риски', route: 'Incidents', bg: THEME.colors.errorBg },
       ];
     case 'R5_FINANCE':
       return [
         { ic: '💳', zh: '跨境结算', ru: 'Расчёты', route: 'Payments', bg: THEME.colors.warningBg },
         { ic: '💱', zh: '实时汇率', ru: 'Курсы', route: 'FXCenter', bg: THEME.colors.railBg },
-        { ic: '▤', zh: '商业发票', ru: 'Документы', route: 'Documents', bg: THEME.colors.highlightBg },
-        { ic: '⚠', zh: '纠纷核对', ru: 'Споры', route: 'Incidents', bg: THEME.colors.errorBg },
+        { ic: '▤', zh: '单证查阅', ru: 'Документы', route: 'Documents', bg: THEME.colors.highlightBg },
+        { ic: '📦', zh: '订单台账', ru: 'Заказы', route: 'OrdersTab', bg: THEME.colors.successBg },
       ];
     case 'R6_ADMIN':
       return [
@@ -81,8 +82,8 @@ function getQuickActionsForRole(role: UserRole, pendingSync: number): QuickActio
     default:
       return [
         { ic: '+', zh: '选品询价', ru: 'Каталог', route: 'CatalogPicker', bg: THEME.colors.successBg },
-        { ic: '⊞', zh: '扫码核验', ru: 'Сканер', route: 'Scanner', bg: THEME.colors.highlightBg },
-        { ic: '💳', zh: '跨境结算', ru: 'Оплаты', route: 'Payments', bg: THEME.colors.warningBg },
+        { ic: '💳', zh: '跨境付款', ru: 'Оплаты', route: 'Payments', bg: THEME.colors.warningBg },
+        { ic: '▤', zh: '单证上传', ru: 'Документы', route: 'Documents', bg: THEME.colors.highlightBg },
         { ic: '💱', zh: '实时汇率', ru: 'Курсы', route: 'FXCenter', bg: THEME.colors.railBg },
       ];
   }
@@ -246,20 +247,21 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     return activeTodos.filter((t) => t.category === todoFilter);
   }, [activeTodos, todoFilter]);
 
+  const allowedCats = useMemo(() => RBAC.allowedTodoCategories(role), [role]);
   const todoChips: { k: TodoCategory; zh: string; ru: string; count: number; alert?: boolean }[] = [
-    { k: 'all', zh: '全部', ru: 'Все', count: activeTodos.length },
+    { k: 'all' as const, zh: '全部', ru: 'Все', count: activeTodos.length },
     {
-      k: 'overdue',
+      k: 'overdue' as const,
       zh: '紧急/逾期',
       ru: 'Срочно',
       count: activeTodos.filter((t) => t.urgent || t.category === 'overdue').length,
       alert: true,
     },
-    { k: 'rfq', zh: '询报价', ru: 'RFQ', count: activeTodos.filter((t) => t.category === 'rfq').length },
-    { k: 'order', zh: '订单/物流', ru: 'Заказы', count: activeTodos.filter((t) => t.category === 'order').length },
-    { k: 'doc', zh: '报关单证', ru: 'Документы', count: activeTodos.filter((t) => t.category === 'doc').length },
-    { k: 'finance', zh: '跨境结算', ru: 'Оплаты', count: activeTodos.filter((t) => t.category === 'finance').length },
-  ];
+    { k: 'rfq' as const, zh: '询报价', ru: 'RFQ', count: activeTodos.filter((t) => t.category === 'rfq').length },
+    { k: 'order' as const, zh: '订单/物流', ru: 'Заказы', count: activeTodos.filter((t) => t.category === 'order').length },
+    { k: 'doc' as const, zh: '报关单证', ru: 'Документы', count: activeTodos.filter((t) => t.category === 'doc').length },
+    { k: 'finance' as const, zh: '跨境结算', ru: 'Оплаты', count: activeTodos.filter((t) => t.category === 'finance').length },
+  ].filter((c) => c.k === 'all' || allowedCats.includes(c.k));
 
   const rawLiveEvents = dashboard?.recentEvents ?? [];
   const hasServerEvents = rawLiveEvents.length > 0;
@@ -346,15 +348,17 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
           </View>
         </View>
 
-        {/* Live CBR FX Ticker Bar */}
-        <Pressable style={styles.fxBar} onPress={() => navigation.navigate('FXCenter')}>
-          <Text style={styles.fxText} numberOfLines={1}>
-            💱 {fxRates.source}：{`1 CNY = ${fxRates.cnyToRub.toFixed(2)} ₽`} · {`1 USD = ${fxRates.usdToCny.toFixed(2)} ¥`}
-          </Text>
-          <Text style={styles.fxLink}>{isZh ? '换算 →' : 'Курсы →'}</Text>
-        </Pressable>
+        {/* Live CBR FX Ticker Bar (Commercial roles only) */}
+        {RBAC.canViewCommercial(role) && (
+          <Pressable style={styles.fxBar} onPress={() => navigation.navigate('FXCenter')}>
+            <Text style={styles.fxText} numberOfLines={1}>
+              💱 {fxRates.source}：{`1 CNY = ${fxRates.cnyToRub.toFixed(2)} ₽`} · {`1 USD = ${fxRates.usdToCny.toFixed(2)} ¥`}
+            </Text>
+            <Text style={styles.fxLink}>{isZh ? '换算 →' : 'Курсы →'}</Text>
+          </Pressable>
+        )}
 
-        {/* 4-Grid Live KPI Cards */}
+        {/* 4-Grid Live KPI Cards (Role-Scoped) */}
         <View style={styles.kpiGrid}>
           <Pressable
             style={[styles.kpiCard, { borderColor: THEME.colors.highlightBorder }]}
@@ -366,7 +370,7 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
             <Text style={[styles.kpiVal, { color: THEME.colors.primary }]}>{attentionCount}</Text>
             <Text style={styles.kpiLabel}>{isZh ? '待处理事项' : 'Требуют внимания'}</Text>
             <Text style={[styles.kpiSub, { color: urgentCount > 0 ? THEME.colors.error : THEME.colors.textSecondary }]}>
-              {isZh ? `${urgentCount} 紧急 · ${openRfqCount} 询价` : `${urgentCount} срочно · ${openRfqCount} RFQ`}
+              {isZh ? `${urgentCount} 紧急 · ${activeTodos.length} 待办` : `${urgentCount} срочно · ${activeTodos.length} задач`}
             </Text>
           </Pressable>
 
@@ -374,17 +378,35 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
             <Text style={[styles.kpiVal, { color: THEME.colors.success }]}>{activeOrdersCount}</Text>
             <Text style={styles.kpiLabel}>{isZh ? '进行中订单' : 'Активные заказы'}</Text>
             <Text style={styles.kpiSub}>
-              {isZh ? `总额 ${formatCompactCny(totalOrdersCny, true)}` : `Сумма ${formatCompactCny(totalOrdersCny, false)}`}
+              {RBAC.canViewCommercial(role)
+                ? isZh ? `总额 ${formatCompactCny(totalOrdersCny, true)}` : `Сумма ${formatCompactCny(totalOrdersCny, false)}`
+                : isZh ? '按角色权限脱敏金额' : 'Коммерч. данные скрыты'}
             </Text>
           </Pressable>
 
-          <Pressable style={[styles.kpiCard, { borderColor: '#FDE68A' }]} onPress={() => navigation.navigate('Payments')}>
-            <Text style={[styles.kpiVal, { color: THEME.colors.warning }]}>{formatCompactCny(pendingPayCny, isZh)}</Text>
-            <Text style={styles.kpiLabel}>{isZh ? '待结算金额' : 'К оплате'}</Text>
-            <Text style={[styles.kpiSub, { color: THEME.colors.warning }]}>
-              {formatCompactRub(pendingPayCny * fxRates.cnyToRub, isZh)}
-            </Text>
-          </Pressable>
+          {RBAC.canAccessPayments(role) ? (
+            <Pressable style={[styles.kpiCard, { borderColor: '#FDE68A' }]} onPress={() => navigation.navigate('Payments')}>
+              <Text style={[styles.kpiVal, { color: THEME.colors.warning }]}>{formatCompactCny(pendingPayCny, isZh)}</Text>
+              <Text style={styles.kpiLabel}>{isZh ? '待结算金额' : 'К оплате'}</Text>
+              <Text style={[styles.kpiSub, { color: THEME.colors.warning }]}>
+                {formatCompactRub(pendingPayCny * fxRates.cnyToRub, isZh)}
+              </Text>
+            </Pressable>
+          ) : role === 'R4_CUSTOMS' ? (
+            <Pressable style={[styles.kpiCard, { borderColor: '#DDD6FE' }]} onPress={() => navigation.navigate('Documents')}>
+              <Text style={[styles.kpiVal, { color: THEME.colors.rail }]}>
+                {documents.filter((d) => d.status !== 'verified').length}
+              </Text>
+              <Text style={styles.kpiLabel}>{isZh ? '待核验单证' : 'Док. на проверке'}</Text>
+              <Text style={styles.kpiSub}>{isZh ? '点击进入报关验真' : 'Перейти к проверке R4'}</Text>
+            </Pressable>
+          ) : (
+            <Pressable style={[styles.kpiCard, { borderColor: '#DDD6FE' }]} onPress={() => navigation.navigate('Tracking')}>
+              <Text style={[styles.kpiVal, { color: THEME.colors.rail }]}>{pendingSync}</Text>
+              <Text style={styles.kpiLabel}>{isZh ? '离线待同步' : 'Офлайн-очередь'}</Text>
+              <Text style={styles.kpiSub}>{isZh ? '发运/扫码作业队列' : 'Операции отгрузки'}</Text>
+            </Pressable>
+          )}
 
           <Pressable style={[styles.kpiCard, { borderColor: '#FECACA' }]} onPress={() => navigation.navigate('Incidents')}>
             <Text style={[styles.kpiVal, { color: THEME.colors.error }]}>{riskTotal}</Text>

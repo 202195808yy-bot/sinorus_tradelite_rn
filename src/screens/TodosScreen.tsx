@@ -15,6 +15,7 @@ import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
 import { THEME } from '../theme/theme';
 import { TodoCategoryKey } from '../types/models';
+import { RBAC } from '../utils/rbac';
 import { buildCategorizedTodos } from '../utils/todoBuilder';
 
 type FilterKey = 'all' | TodoCategoryKey;
@@ -108,20 +109,21 @@ export const TodosScreen: React.FC<{ navigation: any; route?: any }> = ({ naviga
     return list;
   }, [activeTodos, filter, query, sortMode]);
 
+  const allowedCats = useMemo(() => RBAC.allowedTodoCategories(role), [role]);
   const chips: { k: FilterKey; zh: string; ru: string; count: number; alert?: boolean }[] = [
-    { k: 'all', zh: '全部', ru: 'Все', count: activeTodos.length },
+    { k: 'all' as const, zh: '全部', ru: 'Все', count: activeTodos.length },
     {
-      k: 'overdue',
+      k: 'overdue' as const,
       zh: '紧急/逾期',
       ru: 'Срочно',
       count: activeTodos.filter((t) => t.urgent || t.category === 'overdue').length,
       alert: true,
     },
-    { k: 'rfq', zh: '询报价', ru: 'RFQ', count: activeTodos.filter((t) => t.category === 'rfq').length },
-    { k: 'order', zh: '订单/物流', ru: 'Заказы', count: activeTodos.filter((t) => t.category === 'order').length },
-    { k: 'doc', zh: '报关单证', ru: 'Документы', count: activeTodos.filter((t) => t.category === 'doc').length },
-    { k: 'finance', zh: '跨境结算', ru: 'Оплаты', count: activeTodos.filter((t) => t.category === 'finance').length },
-  ];
+    { k: 'rfq' as const, zh: '询报价', ru: 'RFQ', count: activeTodos.filter((t) => t.category === 'rfq').length },
+    { k: 'order' as const, zh: '订单/物流', ru: 'Заказы', count: activeTodos.filter((t) => t.category === 'order').length },
+    { k: 'doc' as const, zh: '报关单证', ru: 'Документы', count: activeTodos.filter((t) => t.category === 'doc').length },
+    { k: 'finance' as const, zh: '跨境结算', ru: 'Оплаты', count: activeTodos.filter((t) => t.category === 'finance').length },
+  ].filter((c) => c.k === 'all' || allowedCats.includes(c.k));
 
   const handleCreate = () => {
     const clean = newTitle.trim();
