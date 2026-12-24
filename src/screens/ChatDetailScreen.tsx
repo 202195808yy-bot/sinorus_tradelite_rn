@@ -1,8 +1,11 @@
-import React, { useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { feedback } from '../components/FeedbackHost';
 import { HeaderBar } from '../components/HeaderBar';
 import { useApp } from '../context/AppContext';
+import { getRoleLabel } from '../i18n/translations';
+import { tradeApi } from '../services/tradeApi';
 import { THEME } from '../theme/theme';
 
 interface Msg {
@@ -48,29 +51,99 @@ const INITIAL_MSGS: Msg[] = [
 ];
 
 export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ navigation, route }) => {
-  const { lang } = useApp();
+  const { lang, role, userDisplayName, apiOnline } = useApp();
   const isZh = lang === 'zh';
   const orderNo = route?.params?.orderNo || 'TR-2026-0418';
   const [showTrans, setShowTrans] = useState(true);
   const [draft, setDraft] = useState('');
   const [msgs, setMsgs] = useState<Msg[]>(INITIAL_MSGS);
+  const [threadId, setThreadId] = useState<number | null>(null);
+  const [sending, setSending] = useState(false);
 
-  const sendMsg = (text: string) => {
+  const loadLiveMessages = useCallback(async () => {
+    if (!apiOnline) return;
+    try {
+      const threads = await tradeApi.fetchThreads();
+      const match =
+        threads.find((t: any) => String(t.order_number || '').toUpperCase() === orderNo.toUpperCase()) ||
+        threads[0];
+      if (match?.id) {
+        setThreadId(Number(match.id));
+        if (Array.isArray(match.messages) && match.messages.length > 0) {
+          setMsgs(
+            match.messages.map((m: any) => {
+              const senderName = m.sender_name || 'Partner';
+              const isMine = senderName.toLowerCase() === (userDisplayName || '').toLowerCase();
+              const isOrigZh = /[\u4e00-\u9fff]/.test(m.body_original || '');
+              return {
+                id: String(m.id),
+                mine: isMine,
+                senderZh: isMine ? `${userDisplayName}（${getRoleLabel(role, 'zh')}）` : senderName,
+                senderRu: isMine ? `${userDisplayName} (${getRoleLabel(role, 'ru')})` : senderName,
+                zh: isOrigZh ? m.body_original : m.body_translated || m.body_original,
+                ru: isOrigZh ? m.body_translated || m.body_original : m.body_original,
+                time: (m.created_at || '').slice(11, 16) || '—',
+              };
+            })
+          );
+        }
+      }
+    } catch {
+      // Keep fallback messages offline
+    }
+  }, [apiOnline, orderNo, userDisplayName, role]);
+
+  useEffect(() => {
+    loadLiveMessages();
+  }, [loadLiveMessages]);
+
+  const sendMsg = async (text: string) => {
     const clean = text.trim();
-    if (!clean) return;
+    if (!clean || sending) return;
+    setDraft('');
+
+    if (apiOnline && threadId) {
+      setSending(true);
+      try {
+        const res = await tradeApi.sendMessage(
+          threadId,
+          clean,
+          isZh ? 'zh-CN' : 'ru-RU',
+          isZh ? 'ru-RU' : 'zh-CN'
+        );
+        const translated = res?.body_translated || `[${isZh ? 'RU' : 'ZH'}] ${clean}`;
+        setMsgs((prev) => [
+          ...prev,
+          {
+            id: String(res?.id || `m-${Date.now()}`),
+            mine: true,
+            senderZh: `${userDisplayName}（${getRoleLabel(role, 'zh')}）`,
+            senderRu: `${userDisplayName} (${getRoleLabel(role, 'ru')})`,
+            zh: isZh ? clean : translated,
+            ru: isZh ? translated : clean,
+            time: isZh ? '刚刚' : 'Сейчас',
+          },
+        ]);
+      } catch {
+        feedback.toast('error', isZh ? '消息发送失败' : 'Ошибка отправки', isZh ? '请检查网络连接' : 'Проверьте сеть');
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+
     setMsgs((prev) => [
       ...prev,
       {
         id: `m-${Date.now()}`,
         mine: true,
-        senderZh: '我（采购商 R1）',
-        senderRu: 'Я (Закупщик R1)',
+        senderZh: `${userDisplayName}（${getRoleLabel(role, 'zh')}）`,
+        senderRu: `${userDisplayName} (${getRoleLabel(role, 'ru')})`,
         zh: clean,
         ru: `[Автоперевод RU] ${clean}`,
         time: isZh ? '刚刚' : 'Сейчас',
       },
     ]);
-    setDraft('');
   };
 
   const phrases = isZh

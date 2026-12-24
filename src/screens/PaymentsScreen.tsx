@@ -16,6 +16,22 @@ export const PaymentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
   const [filter, setFilter] = useState<'all' | 'pending' | 'submitted' | 'freight'>('all');
   const [refInput, setRefInput] = useState('CIPS-20261118-90421');
 
+  const confirmedTotal = payments.filter((p) => p.status === 'confirmed').reduce((s, p) => s + p.amountCny, 0);
+  const pendingTotal = payments
+    .filter((p) => p.status === 'pending' || p.status === 'submitted')
+    .reduce((s, p) => s + p.amountCny, 0);
+  const pendingCount = payments.filter((p) => p.status === 'pending').length;
+  const submittedCount = payments.filter((p) => p.status === 'submitted').length;
+  const freightCount = payments.filter((p) => p.kind === 'freight').length;
+
+  const fmtRub = (cny: number) => {
+    const rub = cny * fxRates.cnyToRub;
+    if (rub >= 1_000_000) {
+      return isZh ? `≈ ${(rub / 10_000).toFixed(0)} 万 ₽` : `≈ ${(rub / 1_000_000).toFixed(2).replace('.', ',')} млн ₽`;
+    }
+    return `≈ ${Math.round(rub).toLocaleString('en-US')} ₽`;
+  };
+
   if (!RBAC.canAccessPayments(role)) {
     return (
       <SafeAreaView style={styles.root} edges={['top']}>
@@ -60,23 +76,23 @@ export const PaymentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
 
         <View style={styles.kpiRow}>
           <View style={styles.kpiCard}>
-            <Text style={styles.kpiLabel}>{isZh ? '2026 累计已结清' : 'Оплачено за 2026'}</Text>
-            <Text style={[styles.kpiVal, { color: THEME.colors.success }]}>¥ 1 180 000</Text>
-            <Text style={styles.kpiSub}>{isZh ? '≈ 1 557 万 ₽' : '≈ 15,57 млн ₽'}</Text>
+            <Text style={styles.kpiLabel}>{isZh ? '累计已核销' : 'Подтверждено'}</Text>
+            <Text style={[styles.kpiVal, { color: THEME.colors.success }]}>¥ {confirmedTotal.toLocaleString('en-US')}</Text>
+            <Text style={styles.kpiSub}>{fmtRub(confirmedTotal)}</Text>
           </View>
           <View style={[styles.kpiCard, { borderColor: '#FDE68A' }]}>
             <Text style={[styles.kpiLabel, { color: THEME.colors.warning }]}>{isZh ? '待付款 / 待核销' : 'Ожидает сверки'}</Text>
-            <Text style={[styles.kpiVal, { color: THEME.colors.warning }]}>¥ 99 200</Text>
-            <Text style={[styles.kpiSub, { color: THEME.colors.error }]}>{isZh ? '含 1 笔运费账单' : 'в т.ч. 1 фрахт'}</Text>
+            <Text style={[styles.kpiVal, { color: THEME.colors.warning }]}>¥ {pendingTotal.toLocaleString('en-US')}</Text>
+            <Text style={[styles.kpiSub, { color: THEME.colors.error }]}>{fmtRub(pendingTotal)}</Text>
           </View>
         </View>
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
           {[
-            { k: 'all', zh: '全部 (3)', ru: 'Все (3)' },
-            { k: 'pending', zh: '待付款 (1)', ru: 'К оплате (1)' },
-            { k: 'submitted', zh: '待核销 (1)', ru: 'Сверка (1)' },
-            { k: 'freight', zh: '🚂 运费单 (1)', ru: '🚂 Фрахт (1)' },
+            { k: 'all', zh: `全部 (${payments.length})`, ru: `Все (${payments.length})` },
+            { k: 'pending', zh: `待付款 (${pendingCount})`, ru: `К оплате (${pendingCount})` },
+            { k: 'submitted', zh: `待核销 (${submittedCount})`, ru: `Сверка (${submittedCount})` },
+            { k: 'freight', zh: `🚂 运费单 (${freightCount})`, ru: `🚂 Фрахт (${freightCount})` },
           ].map((c) => (
             <Pressable key={c.k} style={[styles.chip, filter === c.k && styles.chipActive]} onPress={() => setFilter(c.k as any)}>
               <Text style={[styles.chipText, filter === c.k && styles.chipTextActive]}>{isZh ? c.zh : c.ru}</Text>
@@ -85,7 +101,7 @@ export const PaymentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
         </ScrollView>
 
         {items.map((p) => {
-          const rub = Math.round(p.amountCny * FX_RATES.cnyToRub).toLocaleString('ru-RU');
+          const rub = Math.round(p.amountCny * fxRates.cnyToRub).toLocaleString('en-US');
           return (
             <View key={p.id} style={styles.card}>
               <View style={styles.rowBetween}>
