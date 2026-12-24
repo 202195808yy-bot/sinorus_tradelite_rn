@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -34,6 +34,7 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
     role,
     orders,
     incidents,
+    serverUrl,
     apiOnline,
     isSyncing,
     refreshLiveData,
@@ -47,6 +48,15 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
   const [selectedOrderNo, setSelectedOrderNo] = useState<string>(
     route?.params?.orderNo || orders[0]?.number || 'TR-2026-0418'
   );
+
+  useEffect(() => {
+    const paramNo = route?.params?.orderNo;
+    if (paramNo) {
+      setSelectedOrderNo(paramNo);
+    } else if (orders.length > 0 && !orders.some((o) => o.number === selectedOrderNo)) {
+      setSelectedOrderNo(orders[0].number);
+    }
+  }, [route?.params?.orderNo, orders, selectedOrderNo]);
   const [incType, setIncType] = useState<IncidentItem['type']>('customs_hold');
   const [desc, setDesc] = useState('');
   const [evidencePhoto, setEvidencePhoto] = useState<string | null>(null);
@@ -134,20 +144,23 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
 
   const handleReport = async () => {
     const clean = desc.trim() || (isZh ? '口岸查验异常待处理' : 'Инцидент на КПП');
-    const matchedOrder = orders.find((o) => o.number === selectedOrderNo);
+    const matchedOrder = orders.find((o) => o.number === selectedOrderNo) || orders[0];
+    const targetOrderNo = matchedOrder?.number || selectedOrderNo;
     const parsedOrderId = matchedOrder ? Number(matchedOrder.id) : undefined;
     const validOrderId = parsedOrderId && !Number.isNaN(parsedOrderId) ? parsedOrderId : undefined;
-    const photoRef = evidencePhoto ? `local://evidence/${Date.now()}.jpg` : undefined;
+    // Django models.URLField requires an http(s):// scheme; local:// triggers HTTP 400
+    const cleanBase = (serverUrl || 'https://sinorus-tradelite.local').replace(/\/+$/, '');
+    const photoRef = evidencePhoto ? `${cleanBase}/media/evidence/inc_${Date.now()}.jpg` : undefined;
 
     setSubmitting(true);
     try {
-      await reportIncident(selectedOrderNo, incType, clean, validOrderId, photoRef);
+      const res = await reportIncident(targetOrderNo, incType, clean, validOrderId, photoRef);
 
-      if (!apiOnline) {
+      if (res.mode === 'offline' || !apiOnline) {
         addSyncOp({
           id: makeUuidV4(),
           op: 'INSERT · incidents',
-          orderNo: selectedOrderNo,
+          orderNo: targetOrderNo,
           time: isZh ? '刚刚' : 'Сейчас',
           status: 'pending',
           titleZh: `离线异常上报${evidencePhoto ? '（含现场照）' : ''}：${clean.slice(0, 18)}`,
@@ -162,12 +175,18 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
         feedback.toast(
           'success',
           isZh ? '异常已上报并通知责任方' : 'Инцидент зарегистрирован',
-          `${selectedOrderNo}${evidencePhoto ? (isZh ? ' · 已附现场照片' : ' · с фото') : ''}`
+          `${targetOrderNo}${evidencePhoto ? (isZh ? ' · 已附现场照片' : ' · с фото') : ''}`
         );
       }
       setDesc('');
       setEvidencePhoto(null);
       setActiveTab('list');
+    } catch (err: any) {
+      feedback.toast(
+        'error',
+        isZh ? '异常上报失败' : 'Ошибка отправки инцидента',
+        String(err || (isZh ? '请检查网络或订单权限' : 'Проверьте сеть и права'))
+      );
     } finally {
       setSubmitting(false);
     }

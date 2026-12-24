@@ -481,23 +481,34 @@ export const createRfqThunk = createAsyncThunk(
 
 export const reportIncidentThunk = createAsyncThunk(
   'trade/reportIncident',
-  async (payload: {
-    orderId?: number;
-    orderNo: string;
-    incidentType: IncidentItem['type'];
-    description: string;
-    photoUrl?: string;
-  }) => {
+  async (
+    payload: {
+      orderId?: number;
+      orderNo: string;
+      incidentType: IncidentItem['type'];
+      description: string;
+      photoUrl?: string;
+    },
+    { rejectWithValue }
+  ) => {
     try {
-      await tradeApi.createIncident({
+      const created = await tradeApi.createIncident({
         order: payload.orderId && !Number.isNaN(payload.orderId) ? payload.orderId : 1,
         incident_type: payload.incidentType,
         description: payload.description,
         ...(payload.photoUrl ? { photo_url: payload.photoUrl } : {}),
       });
-      return { mode: 'live' as const, payload };
-    } catch {
-      return { mode: 'offline' as const, payload };
+      return { mode: 'live' as const, payload, createdId: created?.id ? String(created.id) : undefined };
+    } catch (err: any) {
+      if (err?.response) {
+        const d = err.response.data;
+        const msg =
+          d?.detail ||
+          (typeof d === 'object' ? Object.values(d).flat().join('; ') : '') ||
+          `HTTP_${err.response.status}`;
+        return rejectWithValue(String(msg));
+      }
+      return { mode: 'offline' as const, payload, createdId: undefined };
     }
   }
 );
@@ -627,6 +638,7 @@ const tradeSlice = createSlice({
       })
       .addCase(reportIncidentThunk.fulfilled, (state, action) => {
         const { orderNo, incidentType, description, photoUrl } = action.payload.payload;
+        const realId = action.payload.createdId || `inc-${Date.now()}`;
         const titleMapZh: Record<IncidentItem['type'], string> = {
           customs_hold: '口岸查验滞留',
           delay: '跨境运输延误',
@@ -642,7 +654,7 @@ const tradeSlice = createSlice({
           packaging: 'Проблема с упаковкой',
         };
         state.incidents.unshift({
-          id: `inc-${Date.now()}`,
+          id: realId,
           orderNo,
           type: incidentType,
           status: 'open',
