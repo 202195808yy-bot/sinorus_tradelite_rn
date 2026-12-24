@@ -169,8 +169,13 @@ export function useApp() {
       currency: string;
       transport_mode?: TransportMode;
     }) => dispatch(createRfqThunk(payload)).unwrap(),
-    reportIncident: async (orderNo: string, incidentType: IncidentItem['type'], description: string) =>
-      dispatch(reportIncidentThunk({ orderNo, incidentType, description })).unwrap(),
+    reportIncident: async (
+      orderNo: string,
+      incidentType: IncidentItem['type'],
+      description: string,
+      orderId?: number,
+      photoUrl?: string
+    ) => dispatch(reportIncidentThunk({ orderId, orderNo, incidentType, description, photoUrl })).unwrap(),
     submitPaymentProof: async (paymentId: string, bankRef: string) =>
       dispatch(submitPaymentProofThunk({ paymentId, bankRef })).unwrap(),
     confirmPayment: async (paymentId: string) => dispatch(confirmPaymentThunk(paymentId)).unwrap(),

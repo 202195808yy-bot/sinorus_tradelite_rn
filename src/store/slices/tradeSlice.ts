@@ -477,12 +477,19 @@ export const createRfqThunk = createAsyncThunk(
 
 export const reportIncidentThunk = createAsyncThunk(
   'trade/reportIncident',
-  async (payload: { orderNo: string; incidentType: IncidentItem['type']; description: string }) => {
+  async (payload: {
+    orderId?: number;
+    orderNo: string;
+    incidentType: IncidentItem['type'];
+    description: string;
+    photoUrl?: string;
+  }) => {
     try {
       await tradeApi.createIncident({
-        order: 1,
+        order: payload.orderId && !Number.isNaN(payload.orderId) ? payload.orderId : 1,
         incident_type: payload.incidentType,
         description: payload.description,
+        ...(payload.photoUrl ? { photo_url: payload.photoUrl } : {}),
       });
       return { mode: 'live' as const, payload };
     } catch {
@@ -592,20 +599,34 @@ const tradeSlice = createSlice({
         state.isLoading = false;
       })
       .addCase(reportIncidentThunk.fulfilled, (state, action) => {
-        const { orderNo, incidentType, description } = action.payload.payload;
+        const { orderNo, incidentType, description, photoUrl } = action.payload.payload;
+        const titleMapZh: Record<IncidentItem['type'], string> = {
+          customs_hold: '口岸查验滞留',
+          delay: '跨境运输延误',
+          damage: '货损破损',
+          documents: '清关单证异常',
+          packaging: '包装异常',
+        };
+        const titleMapRu: Record<IncidentItem['type'], string> = {
+          customs_hold: 'Задержка на таможне',
+          delay: 'Задержка доставки',
+          damage: 'Повреждение груза',
+          documents: 'Проблема с документами',
+          packaging: 'Проблема с упаковкой',
+        };
         state.incidents.unshift({
           id: `inc-${Date.now()}`,
           orderNo,
           type: incidentType,
           status: 'open',
-          titleZh: description.slice(0, 22) || '新登记异常',
-          titleRu: description.slice(0, 22) || 'Новый инцидент',
+          titleZh: titleMapZh[incidentType] || '跨境履约异常',
+          titleRu: titleMapRu[incidentType] || 'Инцидент по заказу',
           descZh: description,
           descRu: description,
           reporterZh: '当前用户',
           reporterRu: 'Текущий пользователь',
-          time: 'Now',
-          photosCount: 0,
+          time: new Date().toISOString().slice(5, 16).replace('T', ' '),
+          photosCount: photoUrl ? 1 : 0,
         });
       })
       .addCase(submitPaymentProofThunk.fulfilled, (state, action) => {

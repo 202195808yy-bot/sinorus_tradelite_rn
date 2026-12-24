@@ -223,7 +223,7 @@ export const tradeApi = {
     return Array.isArray(res.data) ? res.data : res.data?.results || [];
   },
 
-  async createIncident(payload: { order: number; incident_type: string; description: string }) {
+  async createIncident(payload: { order: number; incident_type: string; description: string; photo_url?: string }) {
     const res = await apiClient.post('/incidents/', payload);
     return res.data;
   },
