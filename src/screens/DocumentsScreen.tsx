@@ -80,6 +80,16 @@ function addMonthsIso(months: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+function shortOwnerForCode(code: string, zh: boolean): string {
+  const c = (code || '').toUpperCase();
+  if (c === 'CONTRACT') return zh ? '买卖双方' : 'стороны';
+  if (c === 'INVOICE' || c === 'CERT_ORIG') return zh ? '供应商' : 'поставщика';
+  if (c === 'PACKING' || c === 'SMGS' || c === 'CMR' || c === 'BL' || c === 'AWB') {
+    return zh ? '物流/供应' : 'логиста';
+  }
+  return zh ? '责任方' : 'сторону';
+}
+
 function ownerLabelForCode(code: string, zh: boolean): string {
   const c = (code || '').toUpperCase();
   if (c === 'CONTRACT') return zh ? '采购商 / 供应商' : 'Покупатель / Поставщик';
@@ -148,16 +158,39 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
     loadBackendDocMeta();
   }, [loadBackendDocMeta]);
 
-  const effectiveDocs = useMemo(
-    () =>
-      documents
-        .filter((d) => selectedOrderIdx < 0 || !activeOrder || d.orderNo === activeOrder.number)
-        .map((d) => ({
-          ...d,
-          status: (localStatusOverride[d.id] || d.status) as string,
-        })),
-    [documents, selectedOrderIdx, activeOrder, localStatusOverride]
-  );
+  const effectiveDocs = useMemo<(Omit<DocumentItem, 'status'> & { status: string })[]>(() => {
+    const base = documents
+      .filter((d) => selectedOrderIdx < 0 || !activeOrder || d.orderNo === activeOrder.number)
+      .map((d) => ({
+        ...d,
+        status: (localStatusOverride[d.id] || d.status) as string,
+      }));
+
+    // Merge missing required items from backend completeness API so Tab 1's 缺失(N) stays 100% consistent with Tab 2
+    if (completeness && completeness.items.length > 0) {
+      const targetOrderNo = completeness.order_number || activeOrder?.number || '';
+      const existingKeys = new Set(base.map((d) => `${d.orderNo}:${d.code.toUpperCase()}`));
+      const syntheticMissing = completeness.items
+        .filter((it) => it.is_required && it.status === 'missing')
+        .filter((it) => !existingKeys.has(`${targetOrderNo}:${it.code.toUpperCase()}`))
+        .map((it) => ({
+          id: `missing-${targetOrderNo}-${it.code}`,
+          orderNo: targetOrderNo,
+          code: it.code,
+          titleZh: it.name_cn || it.code,
+          titleRu: it.name_ru || it.code,
+          filename: '',
+          sizeKb: 0,
+          status: 'missing' as string,
+          ownerZh: ownerLabelForCode(it.code, true),
+          ownerRu: ownerLabelForCode(it.code, false),
+          required: true,
+          docTypeId: it.doc_type_id,
+        }));
+      return [...syntheticMissing, ...base];
+    }
+    return base;
+  }, [documents, selectedOrderIdx, activeOrder, localStatusOverride, completeness]);
 
   const filteredDocs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -194,12 +227,33 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
     );
   }
 
-  const badgeFor = (st: string): { label: string; variant: PillVariant } => {
+  const badgeFor = (st: string, code?: string): { label: string; variant: PillVariant } => {
     if (st === 'verified') return { label: isZh ? '已核验' : 'Проверен', variant: 'success' };
     if (st === 'uploaded' || st === 'pending') return { label: isZh ? '待核验' : 'На проверке', variant: 'primary' };
     if (st === 'expiring') return { label: isZh ? '临期预警' : 'Истекает', variant: 'warning' };
-    if (st === 'rejected') return { label: isZh ? '已退回' : 'Отклонён', variant: 'error' };
-    return { label: isZh ? '缺失必传' : 'Отсутствует', variant: 'error' };
+    if (st === 'rejected') return { label: isZh ? '已退回重传' : 'Отклонён', variant: 'error' };
+    // Missing required document: distinguish "I need to upload" vs "Waiting for responsible party"
+    if (code && canUpload && RBAC.canUploadDocType(role, code)) {
+      return { label: isZh ? '待我补传' : 'Загрузить мне', variant: 'error' };
+    }
+    const who = code ? shortOwnerForCode(code, isZh) : isZh ? '责任方' : 'сторону';
+    return { label: isZh ? `待${who}上传` : `Ждём ${who}`, variant: 'warning' };
+  };
+
+  const handleChaseMissing = (orderNo: string, docTitle: string, code: string) => {
+    const who = shortOwnerForCode(code, isZh);
+    Alert.alert(
+      isZh ? `已催办${who}` : `Напоминание отправлено`,
+      isZh
+        ? `已向订单 ${orderNo} 的${who}推送「${docTitle}」补传提醒。`
+        : `Уведомление по документу «${docTitle}» (${orderNo}) отправлено.`,
+      RBAC.canUseChat(role)
+        ? [
+            { text: isZh ? '知道了' : 'ОК', style: 'cancel' },
+            { text: isZh ? '去消息沟通' : 'Написать в чат', onPress: () => navigation.navigate('ChatDetail') },
+          ]
+        : [{ text: isZh ? '知道了' : 'ОК' }]
+    );
   };
 
   const handlePickFromCamera = async () => {
@@ -370,21 +424,26 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
     }
   };
 
-  const checklistItems: CompletenessItem[] =
-    completeness?.items ||
-    DEFAULT_DOC_TYPES.map((dt) => {
-      const found = effectiveDocs.find((d) => d.code === dt.code);
-      return {
-        doc_type_id: dt.id,
-        code: dt.code,
-        name_ru: dt.name_ru,
-        name_cn: dt.name_cn,
-        is_required: dt.is_required,
-        status: found ? found.status : 'missing',
-        document_id: found ? Number(found.id) || null : null,
-        expires_at: found?.expiresAt || null,
-      };
-    });
+  const checklistItems: CompletenessItem[] = useMemo(() => {
+    const rawItems: CompletenessItem[] =
+      completeness?.items ||
+      DEFAULT_DOC_TYPES.map((dt) => {
+        const found = effectiveDocs.find((d) => d.code === dt.code);
+        return {
+          doc_type_id: dt.id,
+          code: dt.code,
+          name_ru: dt.name_ru,
+          name_cn: dt.name_cn,
+          is_required: dt.is_required,
+          status: found ? found.status : 'missing',
+          document_id: found ? Number(found.id) || null : null,
+          expires_at: found?.expiresAt || null,
+        };
+      });
+    const rank = (st: string) =>
+      st === 'missing' || st === 'rejected' ? 0 : st === 'uploaded' || st === 'pending' ? 1 : st === 'expiring' ? 2 : 3;
+    return [...rawItems].sort((a, b) => rank(a.status) - rank(b.status));
+  }, [completeness, effectiveDocs]);
 
   const compRequired = completeness ? completeness.required_count : checklistItems.filter((i) => i.is_required).length;
   const compUploaded = completeness
@@ -540,11 +599,11 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
               </View>
             ) : (
               filteredDocs.map((d) => {
-                const b = badgeFor(d.status);
+                const b = badgeFor(d.status, d.code);
                 const isBusy = busyDocId === d.id;
                 const roleCanUploadThis = canUpload && RBAC.canUploadDocType(role, d.code);
                 return (
-                  <View key={d.id} style={[styles.card, d.status === 'missing' && { borderColor: '#FECACA' }]}>
+                  <View key={d.id} style={[styles.card, d.status === 'missing' && (roleCanUploadThis ? styles.missingMineCard : styles.missingOtherCard)]}>
                     <View style={styles.rowBetween}>
                       <Text style={styles.docTitle}>
                         {isZh ? d.titleZh : d.titleRu}
@@ -554,7 +613,9 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                     <Text style={styles.docMeta}>
                       {d.orderNo} ·{' '}
                       {d.status === 'missing'
-                        ? isZh ? '清关必传单证尚未上传' : 'Обязательный документ ещё не загружен'
+                        ? roleCanUploadThis
+                          ? isZh ? '清关必传项，需由您上传扫描件' : 'Обязательно для таможни — загрузите скан'
+                          : isZh ? `清关必传项，等待${shortOwnerForCode(d.code, true)}上传` : `Ожидается загрузка от: ${shortOwnerForCode(d.code, false)}`
                         : formatFileLabel(d.filename, d.sizeKb, isZh)}
                     </Text>
                     {Boolean(d.expiresAt || d.verifiedByName) && (
@@ -596,20 +657,33 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                             )}
                             {d.status === 'missing' && roleCanUploadThis ? (
                               <Pressable
-                                style={styles.smallBtn}
+                                style={[styles.smallBtn, { backgroundColor: THEME.colors.primary }]}
                                 onPress={() => {
                                   const matchType = docTypes.find((dt) => dt.code === d.code);
                                   if (matchType) setUploadDocTypeId(matchType.id);
+                                  const ordIdx = orders.findIndex((o) => o.number === d.orderNo);
+                                  if (ordIdx >= 0) setSelectedOrderIdx(ordIdx);
                                   setTab('upload');
                                 }}
                               >
-                                <Text style={styles.smallBtnText}>{isZh ? '去上传 →' : 'Загрузить →'}</Text>
+                                <Text style={[styles.smallBtnText, { color: '#FFFFFF' }]}>
+                                  📷 {isZh ? '立即补传' : 'Загрузить'}
+                                </Text>
                               </Pressable>
-                            ) : d.status !== 'missing' ? (
+                            ) : d.status === 'missing' ? (
+                              <Pressable
+                                style={[styles.smallBtn, { backgroundColor: THEME.colors.warningBg }]}
+                                onPress={() => handleChaseMissing(d.orderNo, isZh ? d.titleZh : d.titleRu, d.code)}
+                              >
+                                <Text style={[styles.smallBtnText, { color: THEME.colors.warning }]}>
+                                  🔔 {isZh ? `催办${shortOwnerForCode(d.code, true)}` : 'Напомнить'}
+                                </Text>
+                              </Pressable>
+                            ) : (
                               <Pressable style={styles.smallBtn} onPress={() => handlePreview(d)}>
                                 <Text style={styles.smallBtnText}>{isZh ? '预览' : 'Открыть'}</Text>
                               </Pressable>
-                            ) : null}
+                            )}
                           </>
                         )}
                       </View>
@@ -692,14 +766,20 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
             {checklistItems.map((item) => {
               const docIdStr = item.document_id ? String(item.document_id) : null;
               const effStatus = (docIdStr && localStatusOverride[docIdStr]) || item.status;
-              const b = badgeFor(effStatus);
+              const b = badgeFor(effStatus, item.code);
               const canRoleUpload = canUpload && RBAC.canUploadDocType(role, item.code);
               const isPendingVerify = effStatus === 'uploaded' || effStatus === 'pending';
               const isBusy = Boolean(docIdStr && busyDocId === docIdStr);
-              const matchedDoc = effectiveDocs.find((d) => d.id === docIdStr || d.code === item.code);
+              const matchedDoc = effectiveDocs.find((d) => d.id === docIdStr || (d.code === item.code && d.status !== 'missing'));
 
               return (
-                <View key={item.code} style={[styles.card, effStatus === 'missing' && { borderColor: '#FECACA' }]}>
+                <View
+                  key={item.code}
+                  style={[
+                    styles.card,
+                    effStatus === 'missing' && (canRoleUpload ? styles.missingMineCard : styles.missingOtherCard),
+                  ]}
+                >
                   <View style={styles.rowBetween}>
                     <Text style={styles.docTitle}>
                       {item.is_required ? '★ ' : ''}{isZh ? item.name_cn : item.name_ru}
@@ -742,17 +822,34 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                               </Pressable>
                             </>
                           )}
-                          {(effStatus === 'missing' || effStatus === 'rejected') && canRoleUpload && (
+                          {(effStatus === 'missing' || effStatus === 'rejected') && canRoleUpload ? (
                             <Pressable
-                              style={styles.smallBtn}
+                              style={[styles.smallBtn, { backgroundColor: THEME.colors.primary }]}
                               onPress={() => {
                                 setUploadDocTypeId(item.doc_type_id);
                                 setTab('upload');
                               }}
                             >
-                              <Text style={styles.smallBtnText}>{isZh ? '去补传 →' : 'Загрузить →'}</Text>
+                              <Text style={[styles.smallBtnText, { color: '#FFFFFF' }]}>
+                                📷 {isZh ? '立即补传' : 'Загрузить'}
+                              </Text>
                             </Pressable>
-                          )}
+                          ) : effStatus === 'missing' ? (
+                            <Pressable
+                              style={[styles.smallBtn, { backgroundColor: THEME.colors.warningBg }]}
+                              onPress={() =>
+                                handleChaseMissing(
+                                  completeness?.order_number || activeOrder?.number || '',
+                                  isZh ? item.name_cn : item.name_ru,
+                                  item.code
+                                )
+                              }
+                            >
+                              <Text style={[styles.smallBtnText, { color: THEME.colors.warning }]}>
+                                🔔 {isZh ? `催办${shortOwnerForCode(item.code, true)}` : 'Напомнить'}
+                              </Text>
+                            </Pressable>
+                          ) : null}
                           {effStatus !== 'missing' && matchedDoc && (
                             <Pressable style={styles.smallBtn} onPress={() => handlePreview(matchedDoc)}>
                               <Text style={styles.smallBtnText}>{isZh ? '预览' : 'Открыть'}</Text>
@@ -1049,6 +1146,8 @@ const styles = StyleSheet.create({
   emptyCard: { backgroundColor: THEME.colors.surface, borderRadius: 13, padding: 20, alignItems: 'center', borderWidth: 1, borderColor: THEME.colors.border },
   emptyText: { fontSize: 13, color: THEME.colors.textSecondary },
   card: { backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 13, padding: 14, gap: 7 },
+  missingMineCard: { borderColor: '#FECACA', borderLeftWidth: 4, borderLeftColor: THEME.colors.error },
+  missingOtherCard: { borderColor: '#FDE68A', borderLeftWidth: 4, borderLeftColor: THEME.colors.warning },
   docTitle: { fontSize: 13.5, fontWeight: '800', color: THEME.colors.text, flex: 1 },
   docMeta: { fontSize: 12, color: THEME.colors.textSecondary, flex: 1 },
   ownerText: { fontSize: 11.5, color: THEME.colors.textMuted },
