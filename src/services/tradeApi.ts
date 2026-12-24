@@ -152,6 +152,11 @@ export const tradeApi = {
     return Array.isArray(res.data) ? res.data : res.data?.results || [];
   },
 
+  async fetchRfqs() {
+    const res = await apiClient.get('/rfq/');
+    return Array.isArray(res.data) ? res.data : res.data?.results || [];
+  },
+
   async createRfq(payload: {
     title: string;
     category: string;
