@@ -1,22 +1,47 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, RefreshControl } from 'react-native';
+import {
+  View,
+  Text,
+  TextInput,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  RefreshControl,
+  Image,
+} from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { feedback } from '../components/FeedbackHost';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
-import { MOCK_INCIDENTS } from '../data/mockData';
 import { THEME } from '../theme/theme';
 import { IncidentItem } from '../types/models';
+import { RBAC } from '../utils/rbac';
 
-export const IncidentsScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang, incidents, isSyncing, refreshLiveData, reportIncident } = useApp();
+function makeUuidV4(): string {
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ navigation, route }) => {
+  const { lang, role, orders, incidents, apiOnline, isSyncing, refreshLiveData, reportIncident, addSyncOp } = useApp();
   const isZh = lang === 'zh';
   const [filter, setFilter] = useState<'all' | 'open' | 'in_progress' | 'resolved'>('all');
+  const [selectedOrderNo, setSelectedOrderNo] = useState<string>(
+    route?.params?.orderNo || orders[0]?.number || 'TR-2026-0418'
+  );
   const [incType, setIncType] = useState<IncidentItem['type']>('customs_hold');
   const [desc, setDesc] = useState('');
+  const [evidencePhoto, setEvidencePhoto] = useState<string | null>(null);
 
   const items = incidents.filter((i) => filter === 'all' || i.status === filter);
+  const openCount = incidents.filter((i) => i.status === 'open').length;
+  const inProgCount = incidents.filter((i) => i.status === 'in_progress').length;
+  const resolvedCount = incidents.filter((i) => i.status === 'resolved').length;
 
   const types: { key: IncidentItem['type']; zh: string; ru: string }[] = [
     { key: 'customs_hold', zh: '海关滞留', ru: 'Таможня' },
@@ -25,30 +50,70 @@ export const IncidentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
     { key: 'documents', zh: '单证异常', ru: 'Документы' },
   ];
 
+  const pickPhoto = async (fromCamera: boolean) => {
+    const perm = fromCamera
+      ? await ImagePicker.requestCameraPermissionsAsync()
+      : await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      feedback.toast(
+        'warning',
+        isZh ? '需要相机/相册权限' : 'Требуется разрешение',
+        isZh ? '请在系统设置中授权以拍摄现场留证照片' : 'Разрешите доступ для фотофиксации'
+      );
+      return;
+    }
+    const res = fromCamera
+      ? await ImagePicker.launchCameraAsync({ quality: 0.75 })
+      : await ImagePicker.launchImageLibraryAsync({ quality: 0.8 });
+    if (!res.canceled && res.assets?.[0]?.uri) {
+      setEvidencePhoto(res.assets[0].uri);
+    }
+  };
+
   const handleReport = async () => {
     const clean = desc.trim() || (isZh ? '口岸查验异常待处理' : 'Инцидент на КПП');
-    await reportIncident('TR-2026-0418', incType, clean);
-    feedback.toast(
-      'success',
-      isZh ? '异常已登记' : 'Инцидент зарегистрирован',
-      isZh ? '已写入状态并同步至 Django 后端' : 'Сохранено и отправлено на сервер'
-    );
+    await reportIncident(selectedOrderNo, incType, clean);
+
+    if (!apiOnline) {
+      addSyncOp({
+        id: makeUuidV4(),
+        op: 'INSERT · incidents',
+        orderNo: selectedOrderNo,
+        time: isZh ? '刚刚' : 'Сейчас',
+        status: 'pending',
+        titleZh: `离线异常上报${evidencePhoto ? '（含现场照）' : ''}：${clean.slice(0, 18)}`,
+        titleRu: `Офлайн-инцидент${evidencePhoto ? ' (с фото)' : ''}: ${clean.slice(0, 18)}`,
+      });
+      feedback.toast(
+        'warning',
+        isZh ? '异常已写入本地缓冲队列' : 'Инцидент сохранён в офлайн-буфер',
+        isZh ? '已生成 UUID v4 幂等记录，联网后自动同步' : 'UUID v4 создан, синхронизация при подключении'
+      );
+    } else {
+      feedback.toast(
+        'success',
+        isZh ? '异常已上报并通知责任方' : 'Инцидент зарегистрирован',
+        `${selectedOrderNo}${evidencePhoto ? (isZh ? ' · 已附现场照片' : ' · с фото') : ''}`
+      );
+    }
     setDesc('');
+    setEvidencePhoto(null);
   };
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      <HeaderBar title={isZh ? '异常与纠纷中心' : 'Инциденты и риски'} onBack={() => navigation.goBack()} />
+      <HeaderBar title={isZh ? '异常与现场留证' : 'Инциденты и фотофиксация'} onBack={() => navigation.goBack()} />
       <ScrollView
         contentContainerStyle={styles.body}
+        keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={refreshLiveData} />}
       >
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
           {[
-            { k: 'all', zh: '全部 (2)', ru: 'Все (2)' },
-            { k: 'open', zh: '待处理 (1)', ru: 'Открыто (1)' },
-            { k: 'in_progress', zh: '协商中 (1)', ru: 'В работе (1)' },
-            { k: 'resolved', zh: '已解决 (0)', ru: 'Решено (0)' },
+            { k: 'all', zh: `全部 (${incidents.length})`, ru: `Все (${incidents.length})` },
+            { k: 'open', zh: `待处理 (${openCount})`, ru: `Открыто (${openCount})` },
+            { k: 'in_progress', zh: `协商中 (${inProgCount})`, ru: `В работе (${inProgCount})` },
+            { k: 'resolved', zh: `已解决 (${resolvedCount})`, ru: `Решено (${resolvedCount})` },
           ].map((c) => (
             <Pressable
               key={c.k}
@@ -63,21 +128,53 @@ export const IncidentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
         {items.map((it) => (
           <View key={it.id} style={styles.incCard}>
             <View style={styles.rowBetween}>
-              <StatusPill label={it.status === 'open' ? (isZh ? '待处理' : 'Открыт') : isZh ? '协商中' : 'В работе'} variant={it.status === 'open' ? 'error' : 'warning'} />
-              <Pressable onPress={() => navigation.navigate('ChatDetail')}>
-                <Text style={styles.chatLink}>{isZh ? '去沟通 →' : 'В чат →'}</Text>
-              </Pressable>
+              <StatusPill
+                label={
+                  it.status === 'resolved'
+                    ? isZh ? '已解决' : 'Решено'
+                    : it.status === 'open'
+                    ? isZh ? '待处理' : 'Открыт'
+                    : isZh ? '协商中' : 'В работе'
+                }
+                variant={it.status === 'resolved' ? 'success' : it.status === 'open' ? 'error' : 'warning'}
+              />
+              {RBAC.canUseChat(role) && (
+                <Pressable onPress={() => navigation.navigate('ChatDetail', { orderNo: it.orderNo })}>
+                  <Text style={styles.chatLink}>{isZh ? '去沟通 →' : 'В чат →'}</Text>
+                </Pressable>
+              )}
             </View>
             <Text style={styles.incTitle}>{it.orderNo} · {isZh ? it.titleZh : it.titleRu}</Text>
             <Text style={styles.incDesc}>{isZh ? it.descZh : it.descRu}</Text>
             <Text style={styles.incMeta}>
-              {isZh ? `上报：${it.reporterZh} · ${it.time} · 📷 ${it.photosCount} 张照` : `Автор: ${it.reporterRu} · ${it.time} · 📷 ${it.photosCount} фото`}
+              {isZh ? `上报：${it.reporterZh} · ${it.time} · 📷 ${it.photosCount} 张留证` : `Автор: ${it.reporterRu} · ${it.time} · 📷 ${it.photosCount} фото`}
             </Text>
           </View>
         ))}
 
+        {/* New Incident Report + On-Site Photo Evidence + Offline Buffer */}
         <View style={styles.formCard}>
-          <Text style={styles.formTitle}>{isZh ? '快速登记新异常 (FR-020)' : 'Регистрация инцидента (FR-020)'}</Text>
+          <Text style={styles.formTitle}>{isZh ? '登记新异常与现场拍照留证' : 'Новый инцидент и фотофиксация'}</Text>
+
+          {orders.length > 0 && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+              {orders.slice(0, 6).map((o) => {
+                const act = selectedOrderNo === o.number;
+                return (
+                  <Pressable
+                    key={o.id}
+                    style={[styles.orderChip, act && styles.orderChipActive]}
+                    onPress={() => setSelectedOrderNo(o.number)}
+                  >
+                    <Text style={[styles.orderChipText, act && { color: THEME.colors.primary, fontWeight: '800' }]}>
+                      {o.number}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          )}
+
           <View style={styles.typeRow}>
             {types.map((tp) => (
               <Pressable key={tp.key} style={[styles.typeChip, incType === tp.key && styles.typeChipActive]} onPress={() => setIncType(tp.key)}>
@@ -85,6 +182,7 @@ export const IncidentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
               </Pressable>
             ))}
           </View>
+
           <TextInput
             style={styles.textArea}
             multiline
@@ -93,6 +191,27 @@ export const IncidentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
             placeholder={isZh ? '输入异常详情（自动中俄互译通知责任方）…' : 'Описание события (автоперевод RU↔ZH)…'}
             placeholderTextColor={THEME.colors.textSecondary}
           />
+
+          {/* On-Site Photo Evidence Capture */}
+          {evidencePhoto ? (
+            <View style={styles.photoPreviewRow}>
+              <Image source={{ uri: evidencePhoto }} style={styles.photoThumb} />
+              <Text style={styles.photoOk}>{isZh ? '已附加现场留证照片' : 'Фотофиксация прикреплена'}</Text>
+              <Pressable onPress={() => setEvidencePhoto(null)}>
+                <Text style={{ color: THEME.colors.error, fontWeight: '800', fontSize: 12.5 }}>{isZh ? '移除' : 'Удал.'}</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <View style={styles.photoBtns}>
+              <Pressable style={styles.photoBtn} onPress={() => pickPhoto(true)}>
+                <Text style={styles.photoBtnText}>📷 {isZh ? '现场拍照留证' : 'Сделать фото'}</Text>
+              </Pressable>
+              <Pressable style={styles.photoBtn} onPress={() => pickPhoto(false)}>
+                <Text style={styles.photoBtnText}>🖼 {isZh ? '相册选图' : 'Из галереи'}</Text>
+              </Pressable>
+            </View>
+          )}
+
           <Pressable style={styles.submitBtn} onPress={handleReport}>
             <Text style={styles.submitText}>{isZh ? '提交异常并推送责任方 →' : 'Зафиксировать инцидент →'}</Text>
           </Pressable>
@@ -110,6 +229,9 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: THEME.colors.error, borderColor: THEME.colors.error },
   chipText: { fontSize: 12, fontWeight: '700', color: THEME.colors.textSecondary },
   chipTextActive: { color: '#FFFFFF' },
+  orderChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border },
+  orderChipActive: { backgroundColor: THEME.colors.highlightBg, borderColor: THEME.colors.primary },
+  orderChipText: { fontSize: 11.5, fontWeight: '600', color: THEME.colors.textSecondary },
   incCard: { backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: '#FECACA', borderRadius: 14, padding: 14, gap: 6 },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   chatLink: { fontSize: 12, fontWeight: '700', color: THEME.colors.primary },
@@ -133,6 +255,30 @@ const styles = StyleSheet.create({
     textAlignVertical: 'top',
     color: THEME.colors.text,
   },
+  photoBtns: { flexDirection: 'row', gap: 8 },
+  photoBtn: {
+    flex: 1,
+    minHeight: 40,
+    borderRadius: 10,
+    backgroundColor: THEME.colors.highlightBg,
+    borderWidth: 1,
+    borderColor: THEME.colors.highlightBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  photoBtnText: { fontSize: 12.5, fontWeight: '700', color: THEME.colors.primary },
+  photoPreviewRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: THEME.colors.background,
+    borderRadius: 10,
+    padding: 8,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  photoThumb: { width: 44, height: 44, borderRadius: 8 },
+  photoOk: { flex: 1, fontSize: 12, fontWeight: '700', color: THEME.colors.success },
   submitBtn: { minHeight: 46, borderRadius: 12, backgroundColor: THEME.colors.error, alignItems: 'center', justifyContent: 'center' },
-  submitText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  submitText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
 });
