@@ -220,7 +220,7 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
   if (!RBAC.canAccessDocuments(role)) {
     return (
       <SafeAreaView style={styles.root} edges={['top']}>
-        <HeaderBar title={isZh ? '报关单证中心 (UC-08)' : 'Таможенные документы (UC-08)'} onBack={() => navigation.goBack()} />
+        <HeaderBar title={isZh ? '报关单证中心' : 'Таможенные документы'} onBack={() => navigation.goBack()} />
         <AccessDeniedCard
           ucCode="UC-08"
           role={role}
@@ -605,7 +605,7 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      <HeaderBar title={isZh ? '报关单证中心 (UC-08)' : 'Таможенные документы (UC-08)'} onBack={() => navigation.goBack()} />
+      <HeaderBar title={isZh ? '报关单证中心' : 'Таможенные документы'} onBack={() => navigation.goBack()} />
 
       {/* 3-Tab Bar */}
       <View style={styles.tabBar}>
@@ -638,7 +638,7 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
           />
         }
       >
-        {/* Compact Collapsible Role Permission Bar (saves vertical screen space) */}
+        {/* Compact Collapsible Role Permission Bar */}
         <Pressable style={styles.roleStrip} onPress={() => setShowRoleHint((v) => !v)}>
           <View style={styles.rowBetween}>
             <Text style={styles.roleStripTitle} numberOfLines={1}>
@@ -647,7 +647,9 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                 ? isZh ? '报关核验/退回权限' : 'Проверка и выпуск R4'
                 : isZh ? `可上传 ${allowedUploadTypes.length} 类责任单证` : `Загрузка (${allowedUploadTypes.length} тип.)`}
             </Text>
-            <Text style={styles.expandTxt}>{showRoleHint ? '▴' : '▾'}</Text>
+            <Text style={styles.expandTxt}>
+              {showRoleHint ? (isZh ? '收起 ▴' : 'Скрыть ▴') : isZh ? '说明 ▾' : 'Инфо ▾'}
+            </Text>
           </View>
           {showRoleHint && <Text style={styles.roleStripSub}>{RBAC.docUploadHint(role, isZh)}</Text>}
         </Pressable>
@@ -923,121 +925,149 @@ export const DocumentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =
               })()}
             </View>
 
-            {/* Checklist Items */}
-            {checklistItems.map((item) => {
-              const docIdStr = item.document_id ? String(item.document_id) : null;
-              const effStatus = (docIdStr && localStatusOverride[docIdStr]) || item.status;
-              const b = badgeFor(effStatus, item.code);
-              const canRoleUpload = canUpload && RBAC.canUploadDocType(role, item.code);
-              const isPendingVerify = effStatus === 'uploaded' || effStatus === 'pending';
-              const isBusy = Boolean(docIdStr && busyDocId === docIdStr);
-              const matchedDoc = effectiveDocs.find((d) => d.id === docIdStr || (d.code === item.code && d.status !== 'missing'));
+            {/* Unified Clean Checklist Card (replaces 4 separate noisy bordered cards) */}
+            <View style={styles.checklistCard}>
+              {checklistItems.map((item, idx) => {
+                const docIdStr = item.document_id ? String(item.document_id) : null;
+                const effStatus = (docIdStr && localStatusOverride[docIdStr]) || item.status;
+                const canRoleUpload = canUpload && RBAC.canUploadDocType(role, item.code);
+                const isPendingVerify = effStatus === 'uploaded' || effStatus === 'pending';
+                const isVerified = effStatus === 'verified';
+                const isMissing = effStatus === 'missing' || effStatus === 'rejected';
+                const isBusy = Boolean(docIdStr && busyDocId === docIdStr);
+                const matchedDoc = effectiveDocs.find((d) => d.id === docIdStr || (d.code === item.code && d.status !== 'missing'));
+                const ordNo = completeness?.order_number || activeOrder?.number || '';
+                const cKey = `${ordNo}:${item.code}`;
+                const chasedAt = chasedMap[cKey];
+                const isChasing = chasingKey === cKey;
 
-              return (
-                <View
-                  key={item.code}
-                  style={[
-                    styles.card,
-                    effStatus === 'missing' && (canRoleUpload ? styles.missingMineCard : styles.missingOtherCard),
-                  ]}
-                >
-                  <View style={styles.rowBetween}>
-                    <Text style={styles.docTitle}>
-                      {item.is_required ? '★ ' : ''}{isZh ? item.name_cn : item.name_ru}
-                    </Text>
-                    <StatusPill label={b.label} variant={b.variant} />
-                  </View>
-                  <Text style={styles.ownerText}>
-                    {isZh ? `责任方：${ownerLabelForCode(item.code, true)}` : `Ответств.: ${ownerLabelForCode(item.code, false)}`}
-                  </Text>
-                  <View style={styles.rowBetween}>
-                    <Text style={styles.docMeta}>
-                      {item.expires_at
-                        ? isZh ? `有效期至：${item.expires_at}` : `До: ${item.expires_at}`
-                        : item.is_required
-                        ? isZh ? '口岸清关必传项' : 'Обязательно для таможни'
-                        : isZh ? '补充选传项' : 'Необязательно'}
-                    </Text>
-                    <View style={{ flexDirection: 'row', gap: 6 }}>
-                      {isBusy ? (
-                        <ActivityIndicator size="small" color={THEME.colors.primary} />
-                      ) : (
-                        <>
-                          {isPendingVerify && canVerify && docIdStr && (
-                            <>
-                              <Pressable
-                                style={[styles.smallBtn, { backgroundColor: THEME.colors.successBg }]}
-                                onPress={() => handleVerify(docIdStr, isZh ? item.name_cn : item.name_ru)}
-                              >
-                                <Text style={[styles.smallBtnText, { color: THEME.colors.success }]}>
-                                  {isZh ? '✓ 核验通过' : '✓ Подтв.'}
-                                </Text>
-                              </Pressable>
-                              <Pressable
-                                style={[styles.smallBtn, { backgroundColor: THEME.colors.errorBg }]}
-                                onPress={() => promptRejectWithReason(docIdStr, isZh ? item.name_cn : item.name_ru)}
-                              >
-                                <Text style={[styles.smallBtnText, { color: THEME.colors.error }]}>
-                                  {isZh ? '✕ 退回' : '✕ Откл.'}
-                                </Text>
-                              </Pressable>
-                            </>
-                          )}
-                          {(effStatus === 'missing' || effStatus === 'rejected') && canRoleUpload ? (
-                            <Pressable
-                              style={[styles.smallBtn, { backgroundColor: THEME.colors.primary }]}
-                              onPress={() => {
-                                setUploadDocTypeId(item.doc_type_id);
-                                setTab('upload');
-                              }}
-                            >
-                              <Text style={[styles.smallBtnText, { color: '#FFFFFF' }]}>
-                                📷 {isZh ? '立即补传' : 'Загрузить'}
-                              </Text>
-                            </Pressable>
-                          ) : effStatus === 'missing' ? (() => {
-                            const ordNo = completeness?.order_number || activeOrder?.number || '';
-                            const cKey = `${ordNo}:${item.code}`;
-                            const chasedAt = chasedMap[cKey];
-                            const isChasing = chasingKey === cKey;
-                            return (
-                              <Pressable
-                                style={[
-                                  styles.smallBtn,
-                                  { backgroundColor: chasedAt ? THEME.colors.successBg : THEME.colors.warningBg },
-                                ]}
-                                disabled={isChasing}
-                                onPress={() => handleChaseMissing(ordNo, isZh ? item.name_cn : item.name_ru, item.code)}
-                              >
-                                {isChasing ? (
-                                  <ActivityIndicator size="small" color={THEME.colors.warning} />
-                                ) : (
-                                  <Text
-                                    style={[
-                                      styles.smallBtnText,
-                                      { color: chasedAt ? THEME.colors.success : THEME.colors.warning },
-                                    ]}
-                                  >
-                                    {chasedAt
-                                      ? isZh ? `✓ 已催办 ${chasedAt}` : `✓ Отпр. ${chasedAt}`
-                                      : isZh ? `🔔 催办${shortOwnerForCode(item.code, true)}` : '🔔 Напомнить'}
-                                  </Text>
-                                )}
-                              </Pressable>
-                            );
-                          })() : null}
-                          {effStatus !== 'missing' && matchedDoc && (
-                            <Pressable style={styles.smallBtn} onPress={() => handlePreview(matchedDoc)}>
-                              <Text style={styles.smallBtnText}>{isZh ? '预览' : 'Открыть'}</Text>
-                            </Pressable>
-                          )}
-                        </>
+                const statusText = isVerified
+                  ? isZh ? '已核验通过' : 'Проверен R4'
+                  : isPendingVerify
+                  ? isZh ? '已上传 · 待报关核验' : 'Загружен · ждёт R4'
+                  : effStatus === 'rejected'
+                  ? isZh ? '已退回 · 需重传' : 'Отклонён'
+                  : canRoleUpload
+                  ? isZh ? '待我补传' : 'Загрузить мне'
+                  : isZh ? `待${shortOwnerForCode(item.code, true)}上传` : `Ждём ${shortOwnerForCode(item.code, false)}`;
+
+                return (
+                  <View key={item.code} style={[styles.checkRow, idx > 0 && styles.checkRowBorder]}>
+                    {/* Status Indicator Circle */}
+                    <View
+                      style={[
+                        styles.checkDot,
+                        isVerified
+                          ? { backgroundColor: THEME.colors.successBg }
+                          : isPendingVerify
+                          ? { backgroundColor: THEME.colors.highlightBg }
+                          : { backgroundColor: canRoleUpload ? THEME.colors.errorBg : THEME.colors.warningBg },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontWeight: '800',
+                          color: isVerified
+                            ? THEME.colors.success
+                            : isPendingVerify
+                            ? THEME.colors.primary
+                            : canRoleUpload
+                            ? THEME.colors.error
+                            : THEME.colors.warning,
+                        }}
+                      >
+                        {isVerified ? '✓' : isPendingVerify ? '◷' : '!'}
+                      </Text>
+                    </View>
+
+                    {/* Title + Owner + Status (Zero repetitive boilerplate) */}
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={styles.checkTitle}>{isZh ? item.name_cn : item.name_ru}</Text>
+                      <Text style={styles.checkSub} numberOfLines={1}>
+                        {isZh ? `责任方：${ownerLabelForCode(item.code, true)}` : ownerLabelForCode(item.code, false)}
+                        {' · '}
+                        <Text
+                          style={{
+                            color: isVerified
+                              ? THEME.colors.success
+                              : isPendingVerify
+                              ? THEME.colors.primary
+                              : canRoleUpload
+                              ? THEME.colors.error
+                              : THEME.colors.warning,
+                            fontWeight: '700',
+                          }}
+                        >
+                          {statusText}
+                        </Text>
+                      </Text>
+                      {Boolean(item.expires_at) && (
+                        <Text style={styles.ownerText}>
+                          {isZh ? `有效期至 ${item.expires_at}` : `До ${item.expires_at}`}
+                        </Text>
                       )}
                     </View>
+
+                    {/* Single Clean Right-Aligned Action */}
+                    <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+                      {isBusy || isChasing ? (
+                        <ActivityIndicator size="small" color={THEME.colors.primary} />
+                      ) : isPendingVerify && canVerify && docIdStr ? (
+                        <>
+                          <Pressable
+                            style={[styles.smallBtn, { backgroundColor: THEME.colors.successBg }]}
+                            onPress={() => handleVerify(docIdStr, isZh ? item.name_cn : item.name_ru)}
+                          >
+                            <Text style={[styles.smallBtnText, { color: THEME.colors.success }]}>
+                              {isZh ? '通过' : 'Ок'}
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            style={[styles.smallBtn, { backgroundColor: THEME.colors.errorBg }]}
+                            onPress={() => promptRejectWithReason(docIdStr, isZh ? item.name_cn : item.name_ru)}
+                          >
+                            <Text style={[styles.smallBtnText, { color: THEME.colors.error }]}>
+                              {isZh ? '退回' : 'Откл.'}
+                            </Text>
+                          </Pressable>
+                        </>
+                      ) : isMissing && canRoleUpload ? (
+                        <Pressable
+                          style={[styles.smallBtn, { backgroundColor: THEME.colors.primary }]}
+                          onPress={() => {
+                            setUploadDocTypeId(item.doc_type_id);
+                            setTab('upload');
+                          }}
+                        >
+                          <Text style={[styles.smallBtnText, { color: '#FFFFFF' }]}>
+                            {isZh ? '去补传' : 'Загрузить'}
+                          </Text>
+                        </Pressable>
+                      ) : isMissing ? (
+                        <Pressable
+                          style={styles.ghostLinkBtn}
+                          onPress={() => handleChaseMissing(ordNo, isZh ? item.name_cn : item.name_ru, item.code)}
+                        >
+                          <Text
+                            style={[
+                              styles.ghostLinkText,
+                              chasedAt && { color: THEME.colors.success },
+                            ]}
+                          >
+                            {chasedAt ? (isZh ? `已催 ${chasedAt}` : `Отпр. ${chasedAt}`) : isZh ? '催办' : 'Напомнить'}
+                          </Text>
+                        </Pressable>
+                      ) : matchedDoc ? (
+                        <Pressable style={styles.smallBtn} onPress={() => handlePreview(matchedDoc)}>
+                          <Text style={styles.smallBtnText}>{isZh ? '预览' : 'Открыть'}</Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
                   </View>
-                </View>
-              );
-            })}
+                );
+              })}
+            </View>
           </>
         )}
 
@@ -1322,6 +1352,26 @@ const styles = StyleSheet.create({
   emptyCard: { backgroundColor: THEME.colors.surface, borderRadius: 13, padding: 20, alignItems: 'center', borderWidth: 1, borderColor: THEME.colors.border },
   emptyText: { fontSize: 13, color: THEME.colors.textSecondary },
   card: { backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 13, padding: 14, gap: 7 },
+  checklistCard: {
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 14,
+    overflow: 'hidden',
+  },
+  checkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+  },
+  checkRowBorder: { borderTopWidth: 1, borderTopColor: THEME.colors.divider },
+  checkDot: { width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
+  checkTitle: { fontSize: 14, fontWeight: '800', color: THEME.colors.text },
+  checkSub: { fontSize: 11.5, color: THEME.colors.textSecondary },
+  ghostLinkBtn: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: THEME.colors.background },
+  ghostLinkText: { fontSize: 12, fontWeight: '700', color: THEME.colors.primary },
   missingCompactBar: {
     flexDirection: 'row',
     justifyContent: 'space-between',
