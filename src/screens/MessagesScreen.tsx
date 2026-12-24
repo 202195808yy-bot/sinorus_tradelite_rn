@@ -1,23 +1,81 @@
-import React, { useMemo, useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  View,
+  Text,
+  TextInput,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  RefreshControl,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { HeaderBar } from '../components/HeaderBar';
 import { AccessDeniedCard } from '../components/AccessDeniedCard';
+import { feedback } from '../components/FeedbackHost';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
-import { MOCK_THREADS } from '../data/mockData';
+import { localizeApiMessage } from '../i18n/translations';
+import { tradeApi } from '../services/tradeApi';
 import { THEME } from '../theme/theme';
 import { RBAC } from '../utils/rbac';
 
+interface SysNotification {
+  id: number;
+  orderNo?: string;
+  ntype: string;
+  title: string;
+  body: string;
+  isRead: boolean;
+  time: string;
+}
+
 export const MessagesScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang, role } = useApp();
+  const { lang, role, threads: liveThreads, apiOnline, isSyncing, refreshLiveData } = useApp();
   const isZh = lang === 'zh';
+  const canChat = RBAC.canUseChat(role);
+
+  const [mainTab, setMainTab] = useState<'chats' | 'notifs'>(canChat ? 'chats' : 'notifs');
   const [query, setQuery] = useState('');
   const [cat, setCat] = useState<'all' | 'unread' | 'order' | 'incident' | 'rfq' | 'finance'>('all');
+  const [readThreadIds, setReadThreadIds] = useState<string[]>([]);
+  const [notifs, setNotifs] = useState<SysNotification[]>([]);
 
-  const threads = useMemo(() => {
+  const loadNotifications = useCallback(async () => {
+    if (!apiOnline) return;
+    try {
+      const raw = await tradeApi.fetchNotifications();
+      if (Array.isArray(raw)) {
+        setNotifs(
+          raw.map((n: any) => ({
+            id: Number(n.id),
+            ntype: String(n.ntype || 'system'),
+            title: localizeApiMessage(String(n.title || ''), lang),
+            body: localizeApiMessage(String(n.body || ''), lang),
+            isRead: Boolean(n.is_read),
+            time: String(n.created_at || '').slice(5, 16).replace('T', ' '),
+          }))
+        );
+      }
+    } catch {
+      // Ignore offline
+    }
+  }, [apiOnline, lang]);
+
+  useEffect(() => {
+    loadNotifications();
+  }, [loadNotifications]);
+
+  const effectiveThreads = useMemo(
+    () =>
+      liveThreads.map((t) => ({
+        ...t,
+        unread: readThreadIds.includes(t.id) ? 0 : t.unread,
+      })),
+    [liveThreads, readThreadIds]
+  );
+
+  const filteredThreads = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return MOCK_THREADS.filter((t) => {
+    return effectiveThreads.filter((t) => {
       const okCat = cat === 'all' ? true : cat === 'unread' ? t.unread > 0 : t.category === cat;
       const okQ =
         !q ||
@@ -28,75 +86,206 @@ export const MessagesScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
         t.lastMsgRu.toLowerCase().includes(q);
       return okCat && okQ;
     });
-  }, [query, cat]);
+  }, [effectiveThreads, query, cat]);
 
-  if (!RBAC.canUseChat(role)) {
-    return (
-      <SafeAreaView style={styles.root} edges={['top']}>
-        <HeaderBar title={isZh ? '交易消息中心 (RU↔ZH)' : 'Сообщения по сделкам'} />
-        <AccessDeniedCard
-          ucCode="UC-11"
-          role={role}
-          lang={lang}
-          allowedZh="买方 (R1)、供应商 (R2)、物流运营商 (R3)、报关代理 (R4)"
-          allowedRu="Покупатель (R1), Поставщик (R2), Логист (R3), Таможня (R4)"
-        />
-      </SafeAreaView>
-    );
-  }
+  const totalUnreadChats = effectiveThreads.reduce((s, t) => s + (t.unread || 0), 0);
+  const totalUnreadNotifs = notifs.filter((n) => !n.isRead).length;
+
+  const handleMarkNotifRead = async (n: SysNotification) => {
+    if (!n.isRead) {
+      setNotifs((prev) => prev.map((it) => (it.id === n.id ? { ...it, isRead: true } : it)));
+      if (apiOnline) {
+        tradeApi.markNotificationRead(n.id).catch(() => {});
+      }
+    }
+    if (n.ntype === 'new_message' && canChat) {
+      navigation.navigate('ChatDetail');
+    }
+  };
+
+  const handleMarkAllRead = () => {
+    setNotifs((prev) => prev.map((it) => ({ ...it, isRead: true })));
+    feedback.toast('success', isZh ? '全部通知已标为已读' : 'Все уведомления прочитаны');
+  };
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      <HeaderBar title={isZh ? '交易消息中心 (RU↔ZH)' : 'Сообщения по сделкам'} />
-      <ScrollView contentContainerStyle={styles.body}>
-        <TextInput
-          style={styles.searchInput}
-          value={query}
-          onChangeText={setQuery}
-          placeholder={isZh ? '🔍 搜索订单号、联系人或消息内容…' : '🔍 Поиск по заказу, компании, тексту…'}
-          placeholderTextColor={THEME.colors.textSecondary}
-        />
+      <ScrollView
+        contentContainerStyle={styles.body}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            refreshing={isSyncing}
+            onRefresh={async () => {
+              await refreshLiveData();
+              await loadNotifications();
+            }}
+          />
+        }
+      >
+        {/* 1. Airy Borderless Header */}
+        <View style={styles.heroRow}>
+          <Text style={styles.heroTitle}>{isZh ? '交易消息' : 'Сообщения'}</Text>
+          <View style={styles.transPill}>
+            <Text style={styles.transPillText}>🌐 {isZh ? '中俄互译' : 'RU↔ZH'}</Text>
+          </View>
+        </View>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-          {[
-            { k: 'all', zh: '全部 (4)', ru: 'Все (4)' },
-            { k: 'unread', zh: '未读 (5)', ru: 'Новые (5)' },
-            { k: 'incident', zh: '物流异常', ru: 'Инциденты' },
-            { k: 'rfq', zh: '询报价', ru: 'RFQ' },
-            { k: 'finance', zh: '财务报关', ru: 'Финансы' },
-          ].map((c) => (
-            <Pressable key={c.k} style={[styles.chip, cat === c.k && styles.chipActive]} onPress={() => setCat(c.k as any)}>
-              <Text style={[styles.chipText, cat === c.k && styles.chipTextActive]}>{isZh ? c.zh : c.ru}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-
-        {threads.map((th) => (
+        {/* 2. Clean 2-Tab Switch: Order Chats (UC-11) vs System Notifications (UC-12) */}
+        <View style={styles.tabSwitch}>
           <Pressable
-            key={th.id}
-            style={[styles.card, th.unread > 0 && { borderColor: THEME.colors.highlightBorder }]}
-            onPress={() => navigation.navigate('ChatDetail', { orderNo: th.orderNo })}
+            style={[styles.segBtn, mainTab === 'chats' && styles.segBtnActive]}
+            onPress={() => setMainTab('chats')}
           >
-            <View style={styles.rowBetween}>
-              <Text style={styles.partner}>{isZh ? th.partnerZh : th.partnerRu}</Text>
-              <Text style={styles.time}>{th.time}</Text>
-            </View>
-            <View style={styles.rowBetween}>
-              <View style={{ flexDirection: 'row', gap: 6 }}>
-                <StatusPill label={th.orderNo} variant="primary" />
-                <StatusPill label="RU↔ZH" variant="neutral" />
-              </View>
-              {th.unread > 0 && (
-                <View style={styles.unreadDot}>
-                  <Text style={styles.unreadText}>{th.unread}</Text>
-                </View>
-              )}
-            </View>
-            <Text style={styles.preview} numberOfLines={2}>
-              {isZh ? th.lastMsgZh : th.lastMsgRu}
+            <Text style={[styles.segText, mainTab === 'chats' && styles.segTextActive]}>
+              💬 {isZh ? `订单会话 (${effectiveThreads.length})` : `Чаты (${effectiveThreads.length})`}
             </Text>
           </Pressable>
-        ))}
+          <Pressable
+            style={[styles.segBtn, mainTab === 'notifs' && styles.segBtnActive]}
+            onPress={() => setMainTab('notifs')}
+          >
+            <Text style={[styles.segText, mainTab === 'notifs' && styles.segTextActive]}>
+              🔔 {isZh ? `系统通知 (${totalUnreadNotifs})` : `Уведомл. (${totalUnreadNotifs})`}
+            </Text>
+          </Pressable>
+        </View>
+
+        {mainTab === 'chats' ? (
+          !canChat ? (
+            <AccessDeniedCard
+              ucCode="UC-11"
+              role={role}
+              lang={lang}
+              allowedZh="买方 (R1)、供应商 (R2)、物流运营商 (R3)、报关代理 (R4)"
+              allowedRu="Покупатель (R1), Поставщик (R2), Логист (R3), Таможня (R4)"
+            />
+          ) : (
+            <>
+              {/* Search Box */}
+              <View style={styles.searchWrap}>
+                <TextInput
+                  style={styles.searchInput}
+                  value={query}
+                  onChangeText={setQuery}
+                  placeholder={isZh ? '🔍 搜索订单号、联系人或消息内容…' : '🔍 Поиск по заказу, контакту, тексту…'}
+                  placeholderTextColor={THEME.colors.textMuted}
+                />
+                {query.length > 0 && (
+                  <Pressable style={styles.clearX} onPress={() => setQuery('')}>
+                    <Text style={styles.clearXText}>✕</Text>
+                  </Pressable>
+                )}
+              </View>
+
+              {/* Dynamic Category Chips */}
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+                {[
+                  { k: 'all', zh: `全部 ${effectiveThreads.length}`, ru: `Все ${effectiveThreads.length}` },
+                  { k: 'unread', zh: `未读 ${totalUnreadChats}`, ru: `Новые ${totalUnreadChats}` },
+                  { k: 'order', zh: '订单', ru: 'Заказы' },
+                  { k: 'incident', zh: '异常', ru: 'Риски' },
+                  { k: 'finance', zh: '催办/单证', ru: 'Док./Сроки' },
+                ].map((c) => (
+                  <Pressable key={c.k} style={[styles.chip, cat === c.k && styles.chipActive]} onPress={() => setCat(c.k as any)}>
+                    <Text style={[styles.chipText, cat === c.k && styles.chipTextActive]}>{isZh ? c.zh : c.ru}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+
+              {/* Thread Cards */}
+              {filteredThreads.length === 0 ? (
+                <View style={styles.emptyCard}>
+                  <Text style={styles.emptyText}>
+                    {isZh ? '当前筛选条件下暂无协同会话' : 'Диалоги по фильтру не найдены'}
+                  </Text>
+                </View>
+              ) : (
+                <View style={{ gap: 10 }}>
+                  {filteredThreads.map((th) => {
+                    const partner = isZh ? th.partnerZh : th.partnerRu;
+                    const initial = (partner || 'SR').trim().slice(0, isZh ? 1 : 2).toUpperCase();
+                    return (
+                      <Pressable
+                        key={th.id}
+                        style={[styles.chatCard, th.unread > 0 && { borderColor: THEME.colors.highlightBorder }]}
+                        onPress={() => {
+                          setReadThreadIds((prev) => (prev.includes(th.id) ? prev : [...prev, th.id]));
+                          navigation.navigate('ChatDetail', { orderNo: th.orderNo });
+                        }}
+                      >
+                        <View style={styles.avatarWrap}>
+                          <View style={styles.avatar}>
+                            <Text style={styles.avatarText}>{initial}</Text>
+                          </View>
+                          {th.unread > 0 && (
+                            <View style={styles.unreadDot}>
+                              <Text style={styles.unreadText}>{th.unread}</Text>
+                            </View>
+                          )}
+                        </View>
+
+                        <View style={{ flex: 1, gap: 4 }}>
+                          <View style={styles.rowBetween}>
+                            <Text style={styles.partner} numberOfLines={1}>{partner}</Text>
+                            <Text style={styles.time}>{th.time}</Text>
+                          </View>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                            <StatusPill label={th.orderNo} variant="primary" />
+                          </View>
+                          <Text style={styles.preview} numberOfLines={2}>
+                            {isZh ? th.lastMsgZh : th.lastMsgRu}
+                          </Text>
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              )}
+            </>
+          )
+        ) : (
+          /* System Notifications Tab (UC-12 — All R1-R6 roles) */
+          <>
+            {totalUnreadNotifs > 0 && (
+              <View style={styles.rowBetween}>
+                <Text style={styles.notifSub}>
+                  {isZh ? `未读通知 ${totalUnreadNotifs} 条` : `Непрочитанных: ${totalUnreadNotifs}`}
+                </Text>
+                <Pressable onPress={handleMarkAllRead}>
+                  <Text style={styles.markAllLink}>{isZh ? '全部标为已读' : 'Прочитать все'}</Text>
+                </Pressable>
+              </View>
+            )}
+
+            {notifs.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <Text style={styles.emptyText}>
+                  {isZh ? '暂无新的系统通知，下拉可刷新最新推送' : 'Новых уведомлений пока нет. Потяните вниз для обновления.'}
+                </Text>
+              </View>
+            ) : (
+              <View style={{ gap: 10 }}>
+                {notifs.map((n) => (
+                  <Pressable
+                    key={n.id}
+                    style={[styles.notifCard, !n.isRead && { borderColor: THEME.colors.highlightBorder, backgroundColor: '#F8FAFF' }]}
+                    onPress={() => handleMarkNotifRead(n)}
+                  >
+                    <View style={styles.rowBetween}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                        {!n.isRead && <View style={styles.blueDot} />}
+                        <Text style={styles.partner} numberOfLines={1}>{n.title}</Text>
+                      </View>
+                      <Text style={styles.time}>{n.time}</Text>
+                    </View>
+                    <Text style={styles.preview} numberOfLines={3}>{n.body}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+          </>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -104,27 +293,118 @@ export const MessagesScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: THEME.colors.background },
-  body: { padding: 16, gap: 10, paddingBottom: 28 },
-  searchInput: {
+  body: { paddingHorizontal: 18, paddingTop: 14, paddingBottom: 32, gap: 14 },
+
+  heroRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  heroTitle: { fontSize: 21, fontWeight: '800', color: THEME.colors.text, letterSpacing: -0.3 },
+  transPill: {
+    backgroundColor: THEME.colors.highlightBg,
+    borderWidth: 1,
+    borderColor: THEME.colors.highlightBorder,
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+  },
+  transPillText: { fontSize: 11.5, fontWeight: '800', color: THEME.colors.primary },
+
+  tabSwitch: {
+    flexDirection: 'row',
     backgroundColor: THEME.colors.surface,
     borderWidth: 1,
     borderColor: THEME.colors.border,
     borderRadius: 11,
-    paddingHorizontal: 12,
-    minHeight: 42,
-    fontSize: 13,
-    color: THEME.colors.text,
+    padding: 3,
+    gap: 4,
   },
-  chipRow: { gap: 6 },
-  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.border },
+  segBtn: { flex: 1, paddingVertical: 8, borderRadius: 8, alignItems: 'center' },
+  segBtnActive: { backgroundColor: THEME.colors.primary },
+  segText: { fontSize: 12.5, fontWeight: '700', color: THEME.colors.textSecondary },
+  segTextActive: { color: '#FFFFFF' },
+
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 12,
+  },
+  searchInput: { flex: 1, paddingHorizontal: 12, minHeight: 44, fontSize: 13.5, color: THEME.colors.text },
+  clearX: { paddingHorizontal: 10, minHeight: 44, justifyContent: 'center' },
+  clearXText: { fontSize: 13, fontWeight: '700', color: THEME.colors.textSecondary },
+
+  chipRow: { gap: 7 },
+  chip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
   chipActive: { backgroundColor: THEME.colors.primary, borderColor: THEME.colors.primary },
   chipText: { fontSize: 12, fontWeight: '600', color: THEME.colors.textSecondary },
   chipTextActive: { color: '#FFFFFF' },
-  card: { backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 14, padding: 14, gap: 6 },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  partner: { fontSize: 14, fontWeight: '800', color: THEME.colors.text },
-  time: { fontSize: 11, color: THEME.colors.textSecondary },
-  unreadDot: { minWidth: 20, height: 20, borderRadius: 10, backgroundColor: THEME.colors.error, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
-  unreadText: { color: '#FFFFFF', fontSize: 10.5, fontWeight: '800' },
-  preview: { fontSize: 12.5, color: THEME.colors.textSecondary },
+
+  chatCard: {
+    flexDirection: 'row',
+    gap: 12,
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 15,
+    padding: 14,
+  },
+  avatarWrap: { position: 'relative', alignSelf: 'flex-start' },
+  avatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: THEME.colors.highlightBg,
+    borderWidth: 1,
+    borderColor: THEME.colors.highlightBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: { fontSize: 15, fontWeight: '800', color: THEME.colors.primary },
+  unreadDot: {
+    position: 'absolute',
+    top: -3,
+    right: -3,
+    minWidth: 19,
+    height: 19,
+    borderRadius: 10,
+    backgroundColor: THEME.colors.error,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  unreadText: { color: '#FFFFFF', fontSize: 10, fontWeight: '800' },
+
+  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  partner: { fontSize: 14.5, fontWeight: '800', color: THEME.colors.text, flex: 1 },
+  time: { fontSize: 11.5, color: THEME.colors.textMuted },
+  preview: { fontSize: 12.5, color: THEME.colors.textSecondary, lineHeight: 18 },
+
+  emptyCard: {
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 14,
+    padding: 24,
+    alignItems: 'center',
+  },
+  emptyText: { fontSize: 13, color: THEME.colors.textSecondary, textAlign: 'center' },
+
+  notifSub: { fontSize: 12, fontWeight: '700', color: THEME.colors.textSecondary },
+  markAllLink: { fontSize: 12.5, fontWeight: '800', color: THEME.colors.primary },
+  notifCard: {
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 14,
+    padding: 14,
+    gap: 6,
+  },
+  blueDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: THEME.colors.primary },
 });

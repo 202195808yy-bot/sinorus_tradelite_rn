@@ -305,6 +305,16 @@ export const tradeApi = {
     return Array.isArray(res.data) ? res.data : res.data?.results || [];
   },
 
+  async fetchNotifications() {
+    const res = await apiClient.get('/notifications/');
+    return Array.isArray(res.data) ? res.data : res.data?.results || [];
+  },
+
+  async markNotificationRead(id: number) {
+    const res = await apiClient.patch(`/notifications/${id}/`, { is_read: true });
+    return res.data;
+  },
+
   async sendMessage(threadId: number, bodyOriginal: string, srcLang?: string, dstLang?: string) {
     const res = await apiClient.post('/messages/', {
       thread: threadId,

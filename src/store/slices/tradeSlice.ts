@@ -99,7 +99,7 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
   const health = await tradeApi.checkHealth();
   if (!health.online) return { online: false };
 
-  const [liveFx, rawDashboard, rawCatalog, rawOrders, rawIncidents, rawDocs, rawPayments, rawShipments] = await Promise.all([
+  const [liveFx, rawDashboard, rawCatalog, rawOrders, rawIncidents, rawDocs, rawPayments, rawShipments, rawThreads] = await Promise.all([
     tradeApi.fetchFxRates().catch(() => null),
     tradeApi.fetchDashboard().catch(() => null),
     tradeApi.fetchCatalog().catch(() => null),
@@ -108,6 +108,7 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
     tradeApi.fetchDocuments().catch(() => null),
     tradeApi.fetchPayments().catch(() => null),
     tradeApi.fetchShipments().catch(() => null),
+    tradeApi.fetchThreads().catch(() => null),
   ]);
 
   const mappedCatalog: CatalogSku[] | null =
@@ -378,6 +379,38 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
         }))
       : null;
 
+  const mappedThreads: ChatThread[] | null =
+    Array.isArray(rawThreads) && rawThreads.length > 0
+      ? rawThreads.map((th: any, idx: number) => {
+          const msgs = Array.isArray(th.messages) ? th.messages : [];
+          const last = msgs.length > 0 ? msgs[msgs.length - 1] : null;
+          const orig = last?.body_original || th.subject || '订单协同会话';
+          const trans = last?.body_translated || orig;
+          const isOrigZh = /[\u4e00-\u9fff]/.test(orig);
+          const lowSub = `${th.subject || ''} ${orig}`.toLowerCase();
+          const category: ChatThread['category'] =
+            lowSub.includes('异常') || lowSub.includes('инцидент') || lowSub.includes('滞留')
+              ? 'incident'
+              : lowSub.includes('报价') || lowSub.includes('rfq') || lowSub.includes('оффер')
+              ? 'rfq'
+              : lowSub.includes('付款') || lowSub.includes('单证') || lowSub.includes('催办') || lowSub.includes('оплат')
+              ? 'finance'
+              : 'order';
+          const ts = last?.created_at ? String(last.created_at).slice(11, 16) : '—';
+          return {
+            id: String(th.id ?? idx),
+            orderNo: th.order_number || `TR-2026-0${idx + 1}`,
+            category,
+            partnerZh: last?.sender_name || th.subject || '跨境协同会话',
+            partnerRu: last?.sender_name || th.subject || 'Чат по сделке',
+            lastMsgZh: isOrigZh ? orig : trans,
+            lastMsgRu: isOrigZh ? trans : orig,
+            time: ts,
+            unread: msgs.length > 0 && idx === 0 ? 1 : 0,
+          };
+        })
+      : null;
+
   return {
     online: true,
     fx: liveFx,
@@ -388,6 +421,7 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
     documents: mappedDocs,
     payments: mappedPayments,
     shipments: mappedShipments,
+    threads: mappedThreads,
   };
 });
 
@@ -514,6 +548,7 @@ const tradeSlice = createSlice({
         if (p.documents) state.documents = p.documents;
         if (p.payments) state.payments = p.payments;
         if (p.shipments) state.shipments = p.shipments;
+        if (p.threads) state.threads = p.threads;
       })
       .addCase(refreshLiveDataThunk.rejected, (state) => {
         state.isLoading = false;
