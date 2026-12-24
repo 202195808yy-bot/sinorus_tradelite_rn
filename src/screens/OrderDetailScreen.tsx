@@ -113,7 +113,7 @@ export const OrderDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ 
           </View>
           <Text style={styles.summaryMeta}>
             {isZh
-              ? `${order.supplierZh}${canCommercial ? ` · ¥ ${order.amountCny.toLocaleString('en-US')}` : ''} · ${order.incoterms} · 63-ФЗ 已签`
+              ? `${order.supplierZh}${canCommercial ? ` · ¥ ${order.amountCny.toLocaleString('en-US')}` : ''} · ${order.incoterms} · 电子签约已生效`
               : `${order.supplierRu}${canCommercial ? ` · ¥ ${order.amountCny.toLocaleString('en-US')}` : ''} · ${order.incoterms} · ПЭП 63-ФЗ`}
           </Text>
           <View style={styles.progressTrack}>

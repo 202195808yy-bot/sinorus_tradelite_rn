@@ -213,13 +213,28 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
           const progress = o.status === 'completed' || o.status === 'delivered' ? 1 : completedStages / stageTotal;
           const number = o.number || `TR-2026-0${idx + 1}`;
           const incCount = openIncByOrder.get(number) ?? (o.status === 'disputed' ? 1 : 0);
-          const titleZh = o.request_title || number || '跨境采购订单';
+          const rawOrig = String(o.request_title || '').trim();
+          const rawTrans = String(o.request_title_translated || '').trim();
+          const origHasCjk = /[\u4e00-\u9fff]/.test(rawOrig);
+          const transHasCjk = /[\u4e00-\u9fff]/.test(rawTrans);
+          const origHasCyr = /[\u0400-\u04ff]/.test(rawOrig);
+          const transHasCyr = /[\u0400-\u04ff]/.test(rawTrans);
+          const titleZh = origHasCjk
+            ? rawOrig
+            : transHasCjk
+            ? rawTrans
+            : rawOrig || number || '跨境采购订单';
+          const titleRu = origHasCyr
+            ? rawOrig
+            : transHasCyr
+            ? rawTrans
+            : rawOrig || number || 'Заказ';
           const supplierZh = o.supplier_company_cn || o.supplier_company_ru || '供应商';
           return {
             id: String(o.id ?? idx),
             number,
             titleZh,
-            titleRu: o.request_title_translated || o.request_title || number || 'Заказ',
+            titleRu,
             qty: Number(o.request_qty || 1000),
             unitZh: o.request_unit || '件',
             unitRu: o.request_unit || 'шт.',
