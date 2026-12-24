@@ -1,12 +1,27 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, ActivityIndicator } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  View,
+  Text,
+  TextInput,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  RefreshControl,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { AccessDeniedCard } from '../components/AccessDeniedCard';
 import { feedback } from '../components/FeedbackHost';
 import { HeaderBar } from '../components/HeaderBar';
 import { useApp } from '../context/AppContext';
+import { TRANSPORT_META } from '../data/mockData';
 import { getRoleLabel } from '../i18n/translations';
 import { tradeApi } from '../services/tradeApi';
 import { THEME } from '../theme/theme';
+import { UserRole } from '../types/models';
+import { RBAC } from '../utils/rbac';
 
 interface Msg {
   id: string;
@@ -46,22 +61,49 @@ const INITIAL_MSGS: Msg[] = [
     zh: '商业发票已上传，SMGS 运单正本扫描中：',
     ru: 'Инвойс загружен, скан СМГС добавим через час:',
     time: '10:18',
-    attachment: '📄 INV-0418.pdf · 412 KB · SHA-256 ✓',
+    attachment: '📄 商业发票电子单证 · 已防篡改验签',
   },
 ];
 
+function getQuickPhrases(role: UserRole, isZh: boolean): string[] {
+  switch (role) {
+    case 'R2_SUPPLIER':
+      return isZh
+        ? ['货物已备齐，准备装运', '单证已上传，请核验', '预计明日发往口岸']
+        : ['Товар готов к отгрузке', 'Документы загружены', 'Отправка завтра'];
+    case 'R3_LOGISTICS':
+      return isZh
+        ? ['已提货发往满洲里口岸', '装箱单与运单已上传', '预计 48 小时抵达']
+        : ['Груз в пути к границе', 'Накладная загружена', 'Прибытие через 48 ч.'];
+    case 'R4_CUSTOMS':
+      return isZh
+        ? ['报关单证已核验通过', '请补传清晰印章扫描件', '口岸清关已放行']
+        : ['Документы проверены', 'Нужен чёткий скан печати', 'Таможня пройдена'];
+    default:
+      return isZh
+        ? ['已确认收到单证', '请尽快补充清关单证', '已安排 CIPS 跨境付款']
+        : ['Документы получены', 'Просим загрузить документы', 'Оплата CIPS отправлена'];
+  }
+}
+
 export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ navigation, route }) => {
-  const { lang, role, userDisplayName, apiOnline } = useApp();
+  const { lang, role, userDisplayName, orders, apiOnline } = useApp();
   const isZh = lang === 'zh';
-  const orderNo = route?.params?.orderNo || 'TR-2026-0418';
+  const orderNo = route?.params?.orderNo || orders[0]?.number || 'TR-2026-0418';
+  const order = useMemo(() => orders.find((o) => o.number === orderNo) || orders[0], [orders, orderNo]);
+  const canCommercial = RBAC.canViewCommercial(role);
+
   const [showTrans, setShowTrans] = useState(true);
   const [draft, setDraft] = useState('');
   const [msgs, setMsgs] = useState<Msg[]>(INITIAL_MSGS);
   const [threadId, setThreadId] = useState<number | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [sending, setSending] = useState(false);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const loadLiveMessages = useCallback(async () => {
     if (!apiOnline) return;
+    setRefreshing(true);
     try {
       const threads = await tradeApi.fetchThreads();
       const match =
@@ -72,7 +114,7 @@ export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ n
         if (Array.isArray(match.messages) && match.messages.length > 0) {
           setMsgs(
             match.messages.map((m: any) => {
-              const senderName = m.sender_name || 'Partner';
+              const senderName = m.sender_name || (isZh ? '协同方' : 'Партнёр');
               const isMine = senderName.toLowerCase() === (userDisplayName || '').toLowerCase();
               const isOrigZh = /[\u4e00-\u9fff]/.test(m.body_original || '');
               return {
@@ -90,12 +132,29 @@ export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ n
       }
     } catch {
       // Keep fallback messages offline
+    } finally {
+      setRefreshing(false);
     }
-  }, [apiOnline, orderNo, userDisplayName, role]);
+  }, [apiOnline, orderNo, userDisplayName, role, isZh]);
 
   useEffect(() => {
     loadLiveMessages();
   }, [loadLiveMessages]);
+
+  if (!RBAC.canUseChat(role)) {
+    return (
+      <SafeAreaView style={styles.root} edges={['top']}>
+        <HeaderBar title={`${isZh ? '双语会话' : 'Чат'} · ${orderNo}`} onBack={() => navigation.goBack()} />
+        <AccessDeniedCard
+          ucCode="UC-11"
+          role={role}
+          lang={lang}
+          allowedZh="买方 (R1)、供应商 (R2)、物流运营商 (R3)、报关代理 (R4)"
+          allowedRu="Покупатель (R1), Поставщик (R2), Логист (R3), Таможня (R4)"
+        />
+      </SafeAreaView>
+    );
+  }
 
   const sendMsg = async (text: string) => {
     const clean = text.trim();
@@ -124,6 +183,7 @@ export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ n
             time: isZh ? '刚刚' : 'Сейчас',
           },
         ]);
+        setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
       } catch {
         feedback.toast('error', isZh ? '消息发送失败' : 'Ошибка отправки', isZh ? '请检查网络连接' : 'Проверьте сеть');
       } finally {
@@ -140,72 +200,117 @@ export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ n
         senderZh: `${userDisplayName}（${getRoleLabel(role, 'zh')}）`,
         senderRu: `${userDisplayName} (${getRoleLabel(role, 'ru')})`,
         zh: clean,
-        ru: `[Автоперевод RU] ${clean}`,
+        ru: `[RU] ${clean}`,
         time: isZh ? '刚刚' : 'Сейчас',
       },
     ]);
+    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
   };
 
-  const phrases = isZh
-    ? ['已确认收到单证', '请补充 SMGS 运单', '已安排 CIPS 付款']
-    : ['Документы получены', 'Нужен скан СМГС', 'Оплата CIPS отправлена'];
+  const phrases = getQuickPhrases(role, isZh);
+  const tm = order ? TRANSPORT_META[order.mode] : TRANSPORT_META.rail;
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
       <HeaderBar title={`${isZh ? '双语会话' : 'Чат'} · ${orderNo}`} onBack={() => navigation.goBack()} />
 
-      <Pressable style={styles.orderStrip} onPress={() => navigation.navigate('OrderDetail', { orderNo })}>
-        <Text style={styles.orderStripText}>📦 {orderNo} · ¥ 82,300 · 🚂 {isZh ? '铁路 CIF' : 'Ж/Д CIF'}</Text>
-        <Pressable onPress={() => setShowTrans((v) => !v)}>
-          <Text style={styles.transToggle}>
-            {isZh ? (showTrans ? '🌐 互译开' : '🌐 互译关') : showTrans ? '🌐 Перевод вкл.' : '🌐 Выкл.'}
+      {/* Live Order Context Strip */}
+      <View style={styles.orderStrip}>
+        <Pressable style={{ flex: 1 }} onPress={() => navigation.navigate('OrderDetail', { orderNo })}>
+          <Text style={styles.orderStripText} numberOfLines={1}>
+            📦 {orderNo}
+            {order && canCommercial ? ` · ¥ ${order.amountCny.toLocaleString('en-US')}` : ''}
+            {` · ${tm.icon} ${isZh ? tm.zh : tm.ru} ${order?.incoterms || ''}`}
           </Text>
         </Pressable>
-      </Pressable>
-
-      <ScrollView contentContainerStyle={styles.body}>
-        {msgs.map((m) => (
-          <View key={m.id} style={[styles.bubble, m.mine ? styles.bubbleMine : styles.bubbleOther]}>
-            <Text style={[styles.sender, m.mine && { color: '#BFDBFE' }]}>
-              {isZh ? m.senderZh : m.senderRu} · {m.time}
-            </Text>
-            <Text style={[styles.msgText, m.mine && { color: '#FFFFFF' }]}>{isZh ? m.zh : m.ru}</Text>
-            {showTrans && (
-              <View style={[styles.transBox, m.mine && { backgroundColor: '#1E40AF' }]}>
-                <Text style={[styles.transText, m.mine && { color: '#DBEAFE' }]}>
-                  {isZh ? `RU: ${m.ru}` : `ZH: ${m.zh}`}
-                </Text>
-              </View>
-            )}
-            {m.attachment && (
-              <Pressable style={styles.attachBox} onPress={() => navigation.navigate('Documents')}>
-                <Text style={styles.attachText}>{m.attachment} →</Text>
-              </Pressable>
-            )}
-          </View>
-        ))}
-      </ScrollView>
-
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.phraseBar} contentContainerStyle={{ paddingHorizontal: 12, gap: 6, alignItems: 'center' }}>
-        {phrases.map((ph) => (
-          <Pressable key={ph} style={styles.phraseChip} onPress={() => sendMsg(ph)}>
-            <Text style={styles.phraseText}>{ph}</Text>
-          </Pressable>
-        ))}
-      </ScrollView>
-
-      <View style={styles.inputBar}>
-        <TextInput
-          style={styles.input}
-          value={draft}
-          onChangeText={setDraft}
-          placeholder={isZh ? '输入中文或俄语消息（自动互译）…' : 'Сообщение на RU или ZH…'}
-          placeholderTextColor={THEME.colors.textMuted}
-        />
-        <Pressable style={styles.sendBtn} onPress={() => sendMsg(draft)}>
-          <Text style={styles.sendText}>➤</Text>
+        <Pressable
+          style={[styles.transPill, showTrans && styles.transPillOn]}
+          onPress={() => setShowTrans((v) => !v)}
+        >
+          <Text style={[styles.transToggle, showTrans && { color: THEME.colors.primary }]}>
+            {isZh ? (showTrans ? '🌐 互译开' : '🌐 互译关') : showTrans ? '🌐 Вкл.' : '🌐 Выкл.'}
+          </Text>
         </Pressable>
       </View>
+
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 12}
+      >
+        <ScrollView
+          ref={scrollRef}
+          contentContainerStyle={styles.body}
+          onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: false })}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={loadLiveMessages} />}
+        >
+          {msgs.map((m) => {
+            const body = isZh ? m.zh : m.ru;
+            const isChase = body.includes('【单证催办】') || body.includes('[Напоминание]');
+            return (
+              <View
+                key={m.id}
+                style={[
+                  styles.bubble,
+                  m.mine ? styles.bubbleMine : styles.bubbleOther,
+                  isChase && !m.mine && styles.bubbleChase,
+                ]}
+              >
+                <Text style={[styles.sender, m.mine && { color: '#BFDBFE' }]}>
+                  {isZh ? m.senderZh : m.senderRu} · {m.time}
+                </Text>
+                <Text style={[styles.msgText, m.mine && { color: '#FFFFFF' }]}>{body}</Text>
+                {showTrans && (
+                  <View style={[styles.transBox, m.mine && { backgroundColor: '#1E40AF' }]}>
+                    <Text style={[styles.transText, m.mine && { color: '#DBEAFE' }]}>
+                      {isZh ? `RU · ${m.ru}` : `ZH · ${m.zh}`}
+                    </Text>
+                  </View>
+                )}
+                {m.attachment && RBAC.canAccessDocuments(role) && (
+                  <Pressable style={styles.attachBox} onPress={() => navigation.navigate('Documents')}>
+                    <Text style={styles.attachText}>{m.attachment} →</Text>
+                  </Pressable>
+                )}
+              </View>
+            );
+          })}
+        </ScrollView>
+
+        {/* Role-Specific Quick Bilingual Phrases */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.phraseBar}
+          contentContainerStyle={{ paddingHorizontal: 14, gap: 8, alignItems: 'center' }}
+        >
+          {phrases.map((ph) => (
+            <Pressable key={ph} style={styles.phraseChip} onPress={() => sendMsg(ph)} disabled={sending}>
+              <Text style={styles.phraseText}>{ph}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+
+        {/* Composer Input Bar */}
+        <View style={styles.inputBar}>
+          <TextInput
+            style={styles.input}
+            value={draft}
+            onChangeText={setDraft}
+            placeholder={isZh ? '输入中文或俄语消息（自动互译）…' : 'Сообщение на RU или ZH…'}
+            placeholderTextColor={THEME.colors.textMuted}
+            returnKeyType="send"
+            onSubmitEditing={() => sendMsg(draft)}
+          />
+          <Pressable
+            style={[styles.sendBtn, (!draft.trim() || sending) && { opacity: 0.55 }]}
+            onPress={() => sendMsg(draft)}
+            disabled={sending || !draft.trim()}
+          >
+            {sending ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text style={styles.sendText}>➤</Text>}
+          </Pressable>
+        </View>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 };
@@ -216,37 +321,66 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.surface,
     borderBottomWidth: 1,
     borderBottomColor: THEME.colors.border,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
   },
   orderStripText: { fontSize: 12.5, fontWeight: '700', color: THEME.colors.text },
-  transToggle: { fontSize: 11.5, fontWeight: '700', color: THEME.colors.primary },
-  body: { padding: 16, gap: 10 },
-  bubble: { maxWidth: '86%', borderRadius: 14, padding: 12, gap: 5 },
+  transPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: THEME.colors.background,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  transPillOn: { backgroundColor: THEME.colors.highlightBg, borderColor: THEME.colors.highlightBorder },
+  transToggle: { fontSize: 11.5, fontWeight: '700', color: THEME.colors.textSecondary },
+  body: { padding: 16, gap: 12, paddingBottom: 20 },
+  bubble: { maxWidth: '86%', borderRadius: 15, padding: 12, gap: 6 },
   bubbleOther: { alignSelf: 'flex-start', backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.border },
+  bubbleChase: { borderColor: '#FDE68A', backgroundColor: '#FFFBEB' },
   bubbleMine: { alignSelf: 'flex-end', backgroundColor: THEME.colors.primary },
   sender: { fontSize: 10.5, fontWeight: '700', color: THEME.colors.primary },
-  msgText: { fontSize: 13.5, color: THEME.colors.text, lineHeight: 19 },
-  transBox: { backgroundColor: THEME.colors.background, borderRadius: 8, padding: 7 },
-  transText: { fontSize: 11, color: THEME.colors.textSecondary },
+  msgText: { fontSize: 14, color: THEME.colors.text, lineHeight: 20 },
+  transBox: { backgroundColor: THEME.colors.background, borderRadius: 8, padding: 8 },
+  transText: { fontSize: 11.5, color: THEME.colors.textSecondary, lineHeight: 16 },
   attachBox: { backgroundColor: THEME.colors.highlightBg, borderRadius: 8, padding: 8, marginTop: 2 },
   attachText: { fontSize: 11.5, fontWeight: '700', color: THEME.colors.primary },
-  phraseBar: { maxHeight: 44, backgroundColor: THEME.colors.background },
-  phraseChip: { backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.highlightBorder, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
-  phraseText: { fontSize: 11.5, fontWeight: '600', color: THEME.colors.primary },
+  phraseBar: { maxHeight: 46, backgroundColor: THEME.colors.background },
+  phraseChip: {
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.highlightBorder,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  phraseText: { fontSize: 12, fontWeight: '600', color: THEME.colors.primary },
   inputBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    padding: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     backgroundColor: THEME.colors.surface,
     borderTopWidth: 1,
     borderTopColor: THEME.colors.border,
   },
-  input: { flex: 1, backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 20, paddingHorizontal: 14, minHeight: 40, fontSize: 13 },
-  sendBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: THEME.colors.primary, alignItems: 'center', justifyContent: 'center' },
+  input: {
+    flex: 1,
+    backgroundColor: THEME.colors.background,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 21,
+    paddingHorizontal: 14,
+    minHeight: 42,
+    fontSize: 13.5,
+    color: THEME.colors.text,
+  },
+  sendBtn: { width: 42, height: 42, borderRadius: 21, backgroundColor: THEME.colors.primary, alignItems: 'center', justifyContent: 'center' },
   sendText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
 });
