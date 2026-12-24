@@ -189,7 +189,7 @@ export const tradeApi = {
   },
 
   async completeOrderStage(orderId: number, payload: { stage_code: string; actual_date?: string; note?: string }) {
-    const res = await apiClient.post(`/orders/${orderId}/complete_stage/`, payload);
+    const res = await apiClient.post(`/orders/${orderId}/stages/${payload.stage_code}/complete/`, payload);
     return res.data;
   },
 
@@ -296,7 +296,7 @@ export const tradeApi = {
   },
 
   async submitPaymentProof(paymentId: number, bankRef: string) {
-    const res = await apiClient.post(`/payments/${paymentId}/submit_payment/`, { bank_ref: bankRef });
+    const res = await apiClient.post(`/payments/${paymentId}/submit-payment/`, { bank_ref: bankRef });
     return res.data;
   },
 

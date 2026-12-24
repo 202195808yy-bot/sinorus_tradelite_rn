@@ -350,27 +350,42 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
 
   const mappedPayments: PaymentItem[] | null =
     Array.isArray(rawPayments) && rawPayments.length > 0
-      ? rawPayments.map((p: any, idx: number) => ({
-          id: String(p.id ?? idx),
-          number: p.number || `INV-0${idx + 1}`,
-          orderNo: p.order_number || `ORD #${p.order ?? idx + 1}`,
-          kind: String(p.number || '').startsWith('FRT') ? 'freight' : 'goods',
-          status:
-            p.status === 'confirmed'
-              ? 'confirmed'
-              : p.status === 'submitted'
-              ? 'submitted'
-              : p.status === 'disputed'
-              ? 'disputed'
-              : 'pending',
-          amountCny: Number(p.amount || 0),
-          channel: 'CIPS',
-          bankRef: p.bank_ref || '',
-          counterpartyZh: p.supplier_company_cn || '供应商',
-          counterpartyRu: p.supplier_company_ru || 'Поставщик',
-          noteZh: p.method || '跨境结算款',
-          noteRu: p.method || 'Платёж по контракту',
-        }))
+      ? rawPayments.map((p: any, idx: number) => {
+          const methodRaw = String(p.method || '').toLowerCase();
+          const noteZh =
+            methodRaw === 'bank_transfer'
+              ? '银行跨境汇款'
+              : methodRaw === 'cips'
+              ? 'CIPS 人民币跨境结算'
+              : p.method || '跨境结算款';
+          const noteRu =
+            methodRaw === 'bank_transfer'
+              ? 'Банковский перевод'
+              : methodRaw === 'cips'
+              ? 'Перевод CIPS'
+              : p.method || 'Платёж по контракту';
+          return {
+            id: String(p.id ?? idx),
+            number: p.number || `INV-0${idx + 1}`,
+            orderNo: p.order_number || `ORD #${p.order ?? idx + 1}`,
+            kind: String(p.number || '').startsWith('FRT') ? 'freight' : 'goods',
+            status:
+              p.status === 'confirmed'
+                ? 'confirmed'
+                : p.status === 'submitted'
+                ? 'submitted'
+                : p.status === 'disputed'
+                ? 'disputed'
+                : 'pending',
+            amountCny: Number(p.amount || 0),
+            channel: 'CIPS',
+            bankRef: p.bank_ref || '',
+            counterpartyZh: p.supplier_company_cn || '供应商',
+            counterpartyRu: p.supplier_company_ru || 'Поставщик',
+            noteZh,
+            noteRu,
+          };
+        })
       : null;
 
   const mappedShipments: ShipmentBatch[] | null =
@@ -478,12 +493,16 @@ export const reportIncidentThunk = createAsyncThunk(
 
 export const submitPaymentProofThunk = createAsyncThunk(
   'trade/submitPaymentProof',
-  async ({ paymentId, bankRef }: { paymentId: string; bankRef: string }) => {
+  async ({ paymentId, bankRef }: { paymentId: string; bankRef: string }, { rejectWithValue }) => {
     try {
       const numId = Number(paymentId);
       if (!Number.isNaN(numId)) await tradeApi.submitPaymentProof(numId, bankRef);
       return { paymentId, bankRef, mode: 'live' as const };
-    } catch {
+    } catch (err: any) {
+      if (err?.response) {
+        const msg = err.response.data?.detail || err.response.data?.error || `HTTP_${err.response.status}`;
+        return rejectWithValue(String(msg));
+      }
       return { paymentId, bankRef, mode: 'offline' as const };
     }
   }
@@ -491,12 +510,16 @@ export const submitPaymentProofThunk = createAsyncThunk(
 
 export const confirmPaymentThunk = createAsyncThunk(
   'trade/confirmPayment',
-  async (paymentId: string) => {
+  async (paymentId: string, { rejectWithValue }) => {
     try {
       const numId = Number(paymentId);
       if (!Number.isNaN(numId)) await tradeApi.confirmPayment(numId);
       return { paymentId, mode: 'live' as const };
-    } catch {
+    } catch (err: any) {
+      if (err?.response) {
+        const msg = err.response.data?.detail || err.response.data?.error || `HTTP_${err.response.status}`;
+        return rejectWithValue(String(msg));
+      }
       return { paymentId, mode: 'offline' as const };
     }
   }

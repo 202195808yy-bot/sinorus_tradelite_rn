@@ -6,7 +6,7 @@ import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
 import { FX_RATES } from '../data/mockData';
-import { getRoleLabel } from '../i18n/translations';
+import { getRoleLabel, localizeApiMessage } from '../i18n/translations';
 import { THEME } from '../theme/theme';
 import { RBAC } from '../utils/rbac';
 
@@ -132,8 +132,12 @@ export const PaymentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
                   <Pressable
                     style={[styles.actionBtn, { backgroundColor: THEME.colors.success, flex: 2 }]}
                     onPress={async () => {
-                      await confirmPayment(p.id);
-                      feedback.toast('success', isZh ? '已核销到账' : 'Оплата подтверждена', `${p.number} (${p.bankRef})`);
+                      try {
+                        await confirmPayment(p.id);
+                        feedback.toast('success', isZh ? '已核销到账' : 'Оплата подтверждена', `${p.number} (${p.bankRef})`);
+                      } catch (err: any) {
+                        feedback.toast('error', isZh ? '核销失败' : 'Ошибка', localizeApiMessage(String(err || ''), lang));
+                      }
                     }}
                   >
                     <Text style={styles.actionBtnText}>{isZh ? '✓ 确认到账核销' : '✓ Подтвердить'}</Text>
@@ -159,8 +163,12 @@ export const PaymentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
                   <Pressable
                     style={[styles.actionBtn, { backgroundColor: THEME.colors.primary, paddingHorizontal: 14 }]}
                     onPress={async () => {
-                      await submitPaymentProof(p.id, refInput);
-                      feedback.toast('success', isZh ? '付款凭证已提交' : 'Платёж отправлен', refInput);
+                      try {
+                        await submitPaymentProof(p.id, refInput);
+                        feedback.toast('success', isZh ? '付款凭证已提交至后端' : 'Платёж отправлен на сервер', refInput);
+                      } catch (err: any) {
+                        feedback.toast('error', isZh ? '提交未通过' : 'Ошибка отправки', localizeApiMessage(String(err || ''), lang));
+                      }
                     }}
                   >
                     <Text style={styles.actionBtnText}>{isZh ? '提交凭证' : 'Отправить'}</Text>
