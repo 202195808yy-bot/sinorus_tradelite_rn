@@ -90,6 +90,7 @@ export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ n
   const { lang, role, userDisplayName, orders, apiOnline } = useApp();
   const insets = useSafeAreaInsets();
   const isZh = lang === 'zh';
+  const routeThreadId = route?.params?.threadId ? String(route.params.threadId) : null;
   const orderNo = route?.params?.orderNo || orders[0]?.number || 'TR-2026-0418';
   const order = useMemo(() => orders.find((o) => o.number === orderNo) || orders[0], [orders, orderNo]);
   const canCommercial = RBAC.canViewCommercial(role);
@@ -97,10 +98,20 @@ export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ n
   const [showTrans, setShowTrans] = useState(true);
   const [draft, setDraft] = useState('');
   const [msgs, setMsgs] = useState<Msg[]>(INITIAL_MSGS);
-  const [threadId, setThreadId] = useState<number | null>(null);
+  const [threadId, setThreadId] = useState<number | null>(
+    routeThreadId && !Number.isNaN(Number(routeThreadId)) ? Number(routeThreadId) : null
+  );
   const [refreshing, setRefreshing] = useState(false);
   const [sending, setSending] = useState(false);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const lastMsgCountRef = useRef<number>(0);
+
+  const scrollToLatest = useCallback((animated = false) => {
+    requestAnimationFrame(() => {
+      scrollRef.current?.scrollToEnd({ animated });
+      setTimeout(() => scrollRef.current?.scrollToEnd({ animated }), 120);
+    });
+  }, []);
 
   const loadLiveMessages = useCallback(async (silent = false) => {
     if (!apiOnline) return;
@@ -108,6 +119,7 @@ export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ n
     try {
       const threads = await tradeApi.fetchThreads();
       const match =
+        (routeThreadId ? threads.find((t: any) => String(t.id) === routeThreadId) : null) ||
         threads.find((t: any) => String(t.order_number || '').toUpperCase() === orderNo.toUpperCase()) ||
         threads[0];
       if (match?.id) {
@@ -136,7 +148,14 @@ export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ n
     } finally {
       if (!silent) setRefreshing(false);
     }
-  }, [apiOnline, orderNo, userDisplayName, role, isZh]);
+  }, [apiOnline, routeThreadId, orderNo, userDisplayName, role, isZh]);
+
+  useEffect(() => {
+    if (msgs.length > lastMsgCountRef.current) {
+      scrollToLatest(lastMsgCountRef.current > 0);
+    }
+    lastMsgCountRef.current = msgs.length;
+  }, [msgs.length, scrollToLatest]);
 
   useEffect(() => {
     loadLiveMessages(false);
@@ -245,7 +264,7 @@ export const ChatDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ n
         <ScrollView
           ref={scrollRef}
           contentContainerStyle={styles.body}
-          onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: false })}
+          onLayout={() => scrollToLatest(false)}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => loadLiveMessages(false)} />}
         >
           {msgs.map((m) => {

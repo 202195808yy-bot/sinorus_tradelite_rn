@@ -211,7 +211,7 @@ export const MessagesScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
                         style={[styles.chatCard, th.unread > 0 && { borderColor: THEME.colors.highlightBorder }]}
                         onPress={() => {
                           setReadThreadIds((prev) => (prev.includes(th.id) ? prev : [...prev, th.id]));
-                          navigation.navigate('ChatDetail', { orderNo: th.orderNo });
+                          navigation.navigate('ChatDetail', { threadId: th.id, orderNo: th.orderNo });
                         }}
                       >
                         <View style={styles.avatarWrap}>
