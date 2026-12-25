@@ -379,7 +379,16 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
               </Pressable>
             )}
 
-            <Pressable style={styles.summaryCell} onPress={() => navigation.navigate('Incidents')}>
+            <Pressable
+              style={styles.summaryCell}
+              onPress={() => {
+                if (incidentRiskCount === 0 && docRiskCount > 0 && RBAC.canAccessDocuments(role)) {
+                  navigation.navigate('Documents');
+                } else {
+                  navigation.navigate('Incidents');
+                }
+              }}
+            >
               <Text style={[styles.kpiVal, { color: riskTotal > 0 ? THEME.colors.error : THEME.colors.text }]}>{riskTotal}</Text>
               <Text style={styles.kpiLabel}>{isZh ? '预警与异常' : 'Риски'}</Text>
               <Text style={styles.kpiSub}>
@@ -439,7 +448,7 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                 style={styles.miniActionBtn}
                 onPress={() => navigation.navigate('Todos', { category: todoFilter, openCreate: true })}
               >
-                <Text style={styles.miniActionText}>+ {isZh ? '新建' : 'Новая'}</Text>
+                <Text style={styles.miniActionText}>+ {isZh ? '备忘' : 'Заметка'}</Text>
               </Pressable>
             ) : (
               <Pressable style={styles.miniActionBtn} onPress={refreshLiveData}>
@@ -486,37 +495,54 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
                 </View>
               ) : (
                 <View style={{ gap: 10 }}>
-                  {filteredTodos.slice(0, 3).map((item) => (
-                    <Pressable
-                      key={item.id}
-                      style={[
-                        styles.taskCard,
-                        {
-                          borderLeftColor: item.urgent
-                            ? THEME.colors.error
-                            : item.category === 'finance'
-                            ? THEME.colors.warning
-                            : THEME.colors.primary,
-                        },
-                      ]}
-                      onPress={() => item.targetRoute && navigation.navigate(item.targetRoute, item.targetParams)}
-                    >
-                      <View style={styles.rowBetween}>
-                        <StatusPill label={item.badgeLabel} variant={item.badgeVariant} />
-                        <Pressable
-                          style={styles.doneChip}
-                          onPress={(e) => {
-                            e.stopPropagation();
-                            toggleTodoDone(item.id);
-                          }}
-                        >
-                          <Text style={styles.doneChipText}>✓ {isZh ? '已办' : 'Готово'}</Text>
-                        </Pressable>
-                      </View>
-                      <Text style={styles.taskTitle} numberOfLines={2}>{item.title}</Text>
-                      <Text style={styles.taskMeta} numberOfLines={1}>{item.meta}</Text>
-                    </Pressable>
-                  ))}
+                  {filteredTodos.slice(0, 3).map((item) => {
+                    const ctaLabel =
+                      item.category === 'overdue'
+                        ? isZh ? '去处理异常 →' : 'К инциденту →'
+                        : item.category === 'doc'
+                        ? isZh ? '去处理单证 →' : 'К документам →'
+                        : item.category === 'finance'
+                        ? isZh ? '去结算核销 →' : 'К оплатам →'
+                        : item.category === 'rfq'
+                        ? isZh ? '去处理询报价 →' : 'К RFQ/КП →'
+                        : isZh ? '去推进订单 →' : 'К заказу →';
+                    return (
+                      <Pressable
+                        key={item.id}
+                        style={[
+                          styles.taskCard,
+                          {
+                            borderLeftColor: item.urgent
+                              ? THEME.colors.error
+                              : item.category === 'finance'
+                              ? THEME.colors.warning
+                              : THEME.colors.primary,
+                          },
+                        ]}
+                        onPress={() => item.targetRoute && navigation.navigate(item.targetRoute, item.targetParams)}
+                      >
+                        <View style={styles.rowBetween}>
+                          <StatusPill label={item.badgeLabel} variant={item.badgeVariant} />
+                          <Pressable
+                            style={styles.doneChip}
+                            onPress={(e) => {
+                              e.stopPropagation();
+                              toggleTodoDone(item.id);
+                            }}
+                          >
+                            <Text style={styles.doneChipText}>✓ {isZh ? '已办' : 'Готово'}</Text>
+                          </Pressable>
+                        </View>
+                        <Text style={styles.taskTitle} numberOfLines={2}>{item.title}</Text>
+                        <View style={styles.rowBetween}>
+                          <Text style={[styles.taskMeta, { flex: 1 }]} numberOfLines={1}>{item.meta}</Text>
+                          {Boolean(item.targetRoute) && (
+                            <Text style={styles.taskCta}>{ctaLabel}</Text>
+                          )}
+                        </View>
+                      </Pressable>
+                    );
+                  })}
                 </View>
               )}
 
@@ -711,6 +737,7 @@ const styles = StyleSheet.create({
   doneChipText: { fontSize: 11, fontWeight: '700', color: THEME.colors.textSecondary },
   taskTitle: { fontSize: 14, fontWeight: '700', color: THEME.colors.text, lineHeight: 20 },
   taskMeta: { fontSize: 12, color: THEME.colors.textSecondary },
+  taskCta: { fontSize: 11.5, fontWeight: '800', color: THEME.colors.primary },
 
   footerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: 2 },
   subtleLink: { fontSize: 12, fontWeight: '600', color: THEME.colors.textSecondary },
