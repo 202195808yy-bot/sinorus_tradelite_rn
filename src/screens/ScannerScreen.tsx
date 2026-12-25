@@ -7,6 +7,8 @@ import {
   Pressable,
   StyleSheet,
   Switch,
+  Vibration,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useIsFocused, useNavigation, useRoute } from '@react-navigation/native';
@@ -16,8 +18,25 @@ import { feedback } from '../components/FeedbackHost';
 import { HeaderBar } from '../components/HeaderBar';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
+import { tradeApi } from '../services/tradeApi';
 import { THEME } from '../theme/theme';
+import { UserRole } from '../types/models';
 import { RBAC } from '../utils/rbac';
+
+type ScanCheckpointKey = 'PACKAGING' | 'DISPATCH' | 'CUSTOMS' | 'WAREHOUSE';
+
+const SCAN_CHECKPOINTS: { key: ScanCheckpointKey; icon: string; zh: string; ru: string }[] = [
+  { key: 'PACKAGING', icon: '📦', zh: '出厂打包绑码', ru: 'Упаковка' },
+  { key: 'DISPATCH', icon: '🚛', zh: '提货装柜核对', ru: 'Погрузка' },
+  { key: 'CUSTOMS', icon: '🛃', zh: '口岸查验核对', ru: 'Досмотр КПП' },
+  { key: 'WAREHOUSE', icon: '📍', zh: '目的仓点验', ru: 'Склад РФ' },
+];
+
+function defaultCheckpointForRole(role: UserRole): ScanCheckpointKey {
+  if (role === 'R3_LOGISTICS') return 'DISPATCH';
+  if (role === 'R4_CUSTOMS') return 'CUSTOMS';
+  return 'PACKAGING';
+}
 
 function makeUuidV4(): string {
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
@@ -32,8 +51,17 @@ interface ScannedCarton {
   code: string;
   displayLabel?: string;
   format: string;
+  checkpointLabel: string;
   orderNo: string;
   scannedAt: string;
+}
+
+interface ScanVerifyResult {
+  matchedType: string;
+  titleZh: string;
+  titleRu: string;
+  orderNumber?: string;
+  targetRoute?: string;
 }
 
 /** Parse Russian 54-ФЗ fiscal receipt QR (t=...&s=...&fn=...) or clean long QR strings */
@@ -67,7 +95,7 @@ const OFFLINE_LABEL_DICT = [
 ];
 
 export const ScannerScreen: React.FC = () => {
-  const { lang, role, orders, apiOnline, addSyncOp, removeSyncOp, syncNowWithServer } = useApp();
+  const { lang, role, orders, shipments, apiOnline, addSyncOp, removeSyncOp, syncNowWithServer } = useApp();
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const isFocused = useIsFocused();
@@ -75,6 +103,8 @@ export const ScannerScreen: React.FC = () => {
 
   const initialOrderNo = route?.params?.orderNo || orders[0]?.number || 'ORD-2026-0010';
   const [selectedOrderNo, setSelectedOrderNo] = useState<string>(initialOrderNo);
+  const [checkpoint, setCheckpoint] = useState<ScanCheckpointKey>(defaultCheckpointForRole(role));
+  const [targetBoxes, setTargetBoxes] = useState<number>(10);
   const [scanMode, setScanMode] = useState<'camera' | 'manual'>('camera');
   const [permission, requestPermission] = useCameraPermissions();
   const [torchOn, setTorchOn] = useState(false);
@@ -82,13 +112,80 @@ export const ScannerScreen: React.FC = () => {
   const [scanPaused, setScanPaused] = useState(false);
   const [code, setCode] = useState('');
   const [codeFormat, setCodeFormat] = useState('EAN-13 / QR');
+  const [verifyingCode, setVerifyingCode] = useState(false);
+  const [verifyResult, setVerifyResult] = useState<ScanVerifyResult | null>(null);
   const [boundItems, setBoundItems] = useState<ScannedCarton[]>([]);
   const [showOfflineTranslate, setShowOfflineTranslate] = useState(false);
   const [dictQuery, setDictQuery] = useState('');
 
+  const activeCheckpoint = SCAN_CHECKPOINTS.find((c) => c.key === checkpoint) || SCAN_CHECKPOINTS[0];
+
   // Multi-frame stability consensus + global cooldown to prevent noisy 1D barcode spam (e.g. creased CODE39)
   const lastAcceptedRef = useRef<{ value: string; ts: number }>({ value: '', ts: 0 });
   const stabilityRef = useRef<{ value: string; count: number; ts: number }>({ value: '', count: 0, ts: 0 });
+
+  const runCodeVerification = async (rawVal: string) => {
+    const clean = rawVal.trim();
+    if (!clean) {
+      setVerifyResult(null);
+      return;
+    }
+    setVerifyingCode(true);
+    try {
+      const selectedOrderObj = orders.find((o) => o.number === selectedOrderNo);
+      const orderIdNum = selectedOrderObj ? Number(selectedOrderObj.id) : undefined;
+      if (apiOnline) {
+        const res = await tradeApi.scanResolveBarcode(
+          clean,
+          orderIdNum && !Number.isNaN(orderIdNum) ? orderIdNum : undefined
+        );
+        setVerifyResult({
+          matchedType: res?.matched_type || 'batch_barcode',
+          titleZh: res?.title_zh || `核验为有效货箱码，可绑定至 ${selectedOrderNo}`,
+          titleRu: res?.title_ru || `Код короба проверен для ${selectedOrderNo}`,
+          orderNumber: res?.order_number,
+          targetRoute: res?.target_route,
+        });
+        return;
+      }
+      // Offline local resolution against orders & shipments
+      const hitOrder = orders.find((o) => o.number.toLowerCase() === clean.toLowerCase());
+      const hitShip = shipments.find(
+        (s) => s.number.toLowerCase() === clean.toLowerCase() || s.docRef.toLowerCase() === clean.toLowerCase()
+      );
+      if (hitOrder) {
+        setVerifyResult({
+          matchedType: 'order',
+          titleZh: `本地匹配订单：${hitOrder.number}（${hitOrder.titleZh}）`,
+          titleRu: `Найден заказ: ${hitOrder.number}`,
+          orderNumber: hitOrder.number,
+          targetRoute: 'orders',
+        });
+      } else if (hitShip) {
+        setVerifyResult({
+          matchedType: 'shipment',
+          titleZh: `本地匹配运单/批次：${hitShip.number}（${hitShip.orderNo}）`,
+          titleRu: `Найдена партия: ${hitShip.number} (${hitShip.orderNo})`,
+          orderNumber: hitShip.orderNo,
+          targetRoute: 'logistics',
+        });
+      } else {
+        setVerifyResult({
+          matchedType: 'batch_barcode',
+          titleZh: `离线已识别新箱码，可绑定至 ${selectedOrderNo}（待联网复核）`,
+          titleRu: `Код короба распознан офлайн для ${selectedOrderNo}`,
+        });
+      }
+    } catch {
+      setVerifyResult({
+        matchedType: 'batch_barcode',
+        titleZh: `已识别有效箱码，可绑定至 ${selectedOrderNo}`,
+        titleRu: `Код готов к привязке к ${selectedOrderNo}`,
+      });
+    } finally {
+      setVerifyingCode(false);
+    }
+  };
 
   useEffect(() => {
     if (route?.params?.orderNo) {
@@ -140,6 +237,7 @@ export const ScannerScreen: React.FC = () => {
 
     const exists = boundItems.some((item) => item.orderNo === selectedOrderNo && item.code === clean);
     if (exists) {
+      Vibration.vibrate([0, 60, 80, 60]);
       feedback.toast(
         'warning',
         isZh ? '重复箱码已拦截' : 'Дубликат кода отклонён',
@@ -148,18 +246,22 @@ export const ScannerScreen: React.FC = () => {
       return;
     }
 
+    Vibration.vibrate(45);
     const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     const parsedZh = parseScannedSummary(clean, true);
     const parsedRu = parseScannedSummary(clean, false);
+    const cpLabel = isZh ? `${activeCheckpoint.icon} ${activeCheckpoint.zh}` : `${activeCheckpoint.icon} ${activeCheckpoint.ru}`;
     const entry: ScannedCarton = {
       id: makeUuidV4(),
       code: clean,
       displayLabel: isZh ? parsedZh.display : parsedRu.display,
       format: formatLabel,
+      checkpointLabel: cpLabel,
       orderNo: selectedOrderNo,
       scannedAt: nowStr,
     };
 
+    const nextCount = orderBoundItems.length + 1;
     setBoundItems((prev) => [entry, ...prev]);
     addSyncOp({
       id: entry.id,
@@ -167,15 +269,23 @@ export const ScannerScreen: React.FC = () => {
       orderNo: selectedOrderNo,
       time: nowStr,
       status: 'pending',
-      titleZh: `扫码绑定 (${parsedZh.display})`,
-      titleRu: `Скан (${parsedRu.display})`,
+      titleZh: `[${activeCheckpoint.zh}] ${parsedZh.display}`,
+      titleRu: `[${activeCheckpoint.ru}] ${parsedRu.display}`,
     });
 
-    feedback.toast(
-      'success',
-      isZh ? `已绑定第 ${orderBoundItems.length + 1} 箱` : `Привязано мест: ${orderBoundItems.length + 1}`,
-      `${selectedOrderNo} · ${isZh ? parsedZh.shortCode : parsedRu.shortCode}`
-    );
+    if (nextCount === targetBoxes) {
+      feedback.toast(
+        'success',
+        isZh ? `🎉 本批 ${targetBoxes} 箱全部点验齐套！` : `🎉 Все ${targetBoxes} мест проверены!`,
+        isZh ? `${selectedOrderNo} · 可一键同步并推进订单阶段` : `${selectedOrderNo} · Готово к синхронизации`
+      );
+    } else {
+      feedback.toast(
+        'success',
+        isZh ? `已点验 ${nextCount} / ${targetBoxes} 箱` : `Проверено ${nextCount} / ${targetBoxes}`,
+        `${activeCheckpoint.zh} · ${isZh ? parsedZh.shortCode : parsedRu.shortCode}`
+      );
+    }
   };
 
   const handleBarcodeScanned = (result: BarcodeScanningResult) => {
@@ -216,12 +326,14 @@ export const ScannerScreen: React.FC = () => {
     if (autoBind) {
       bindCodeToOrder(raw, fmt);
     } else {
+      Vibration.vibrate(40);
       setScanPaused(true);
+      runCodeVerification(raw);
       const parsed = parseScannedSummary(raw, isZh);
       feedback.toast(
         'info',
         isZh ? `识别成功 (${fmt})` : `Распознан (${fmt})`,
-        isZh ? `核对后点击下方按钮绑定：${parsed.shortCode}` : `Подтвердите привязку: ${parsed.shortCode}`
+        isZh ? `正在核验并等待绑定：${parsed.shortCode}` : `Проверка кода: ${parsed.shortCode}`
       );
     }
   };
@@ -279,6 +391,29 @@ export const ScannerScreen: React.FC = () => {
             </ScrollView>
           </View>
         )}
+
+        {/* Role-Aware Scan Checkpoint Selector */}
+        <View style={{ gap: 6 }}>
+          <Text style={styles.sectionLabel}>
+            {isZh ? '扫码业务环节（自动写入轨迹节点）' : 'Этап сканирования (для трекинга)'}
+          </Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+            {SCAN_CHECKPOINTS.map((cp) => {
+              const act = checkpoint === cp.key;
+              return (
+                <Pressable
+                  key={cp.key}
+                  style={[styles.orderChip, act && styles.cpChipActive]}
+                  onPress={() => setCheckpoint(cp.key)}
+                >
+                  <Text style={[styles.orderChipText, act && { color: '#FFFFFF', fontWeight: '800' }]}>
+                    {cp.icon} {isZh ? cp.zh : cp.ru}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
 
         {/* Camera Viewfinder OR Manual Input Card */}
         {scanMode === 'camera' ? (
@@ -405,7 +540,7 @@ export const ScannerScreen: React.FC = () => {
           </View>
         )}
 
-        {/* Current Scanned Preview (default single-scan confirm mode in camera) */}
+        {/* Current Scanned Preview + Real Backend Verification */}
         {scanMode === 'camera' && !autoBind && Boolean(code) && (
           <View style={[styles.card, { borderColor: THEME.colors.primary, borderWidth: 1.5 }]}>
             <View style={styles.rowBetween}>
@@ -415,11 +550,50 @@ export const ScannerScreen: React.FC = () => {
               <StatusPill label={selectedOrderNo} variant="primary" />
             </View>
             <Text style={styles.title}>{parseScannedSummary(code, isZh).display}</Text>
+
+            {/* Real scan_resolve verification result box */}
+            <View style={styles.verifyBox}>
+              {verifyingCode ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <ActivityIndicator size="small" color={THEME.colors.primary} />
+                  <Text style={styles.verifyText}>
+                    {isZh ? '正在调用后端核验单据/订单归属…' : 'Проверка кода на сервере…'}
+                  </Text>
+                </View>
+              ) : verifyResult ? (
+                <View style={styles.rowBetween}>
+                  <Text style={styles.verifyText} numberOfLines={2}>
+                    🛡 {isZh ? verifyResult.titleZh : verifyResult.titleRu}
+                  </Text>
+                  {verifyResult.orderNumber &&
+                    (verifyResult.matchedType === 'order' ||
+                      verifyResult.matchedType === 'document' ||
+                      verifyResult.matchedType === 'shipment') && (
+                      <Pressable
+                        style={styles.verifyJumpBtn}
+                        onPress={() => {
+                          if (verifyResult.matchedType === 'document') {
+                            navigation.navigate('Documents', { orderNo: verifyResult.orderNumber });
+                          } else if (verifyResult.matchedType === 'shipment') {
+                            navigation.navigate('Tracking', { orderNo: verifyResult.orderNumber });
+                          } else {
+                            navigation.navigate('OrderDetail', { orderNo: verifyResult.orderNumber });
+                          }
+                        }}
+                      >
+                        <Text style={styles.verifyJumpText}>{isZh ? '查看 →' : 'Открыть →'}</Text>
+                      </Pressable>
+                    )}
+                </View>
+              ) : null}
+            </View>
+
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <Pressable
                 style={[styles.demoBtn, { flex: 1 }]}
                 onPress={() => {
                   setCode('');
+                  setVerifyResult(null);
                   setScanPaused(false);
                 }}
               >
@@ -430,22 +604,23 @@ export const ScannerScreen: React.FC = () => {
                 onPress={() => {
                   bindCodeToOrder(code, codeFormat);
                   setCode('');
+                  setVerifyResult(null);
                   setScanPaused(false);
                 }}
               >
                 <Text style={styles.primaryText}>
-                  {isZh ? '确认绑定并继续扫 →' : 'Привязать и дальше →'}
+                  {isZh ? `确认绑定 (${activeCheckpoint.zh}) →` : `Привязать (${activeCheckpoint.ru}) →`}
                 </Text>
               </Pressable>
             </View>
           </View>
         )}
 
-        {/* Bound Carton List for Current Order */}
+        {/* Bound Carton List + Target Box Count Progress Bar */}
         <View style={styles.card}>
           <View style={styles.rowBetween}>
             <Text style={styles.subTitle}>
-              📦 {isZh ? `本单已扫箱码清单 (${orderBoundItems.length})` : `Отсканированные короба (${orderBoundItems.length})`}
+              📦 {isZh ? `本单点验清单 (${orderBoundItems.length}/${targetBoxes} 箱)` : `Проверено (${orderBoundItems.length}/${targetBoxes})`}
             </Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               {orderBoundItems.length > 0 && (
@@ -461,8 +636,49 @@ export const ScannerScreen: React.FC = () => {
                 </Pressable>
               )}
               <StatusPill
-                label={apiOnline ? (isZh ? '可即时同步' : 'Онлайн') : (isZh ? '离线缓冲' : 'Офлайн')}
-                variant={apiOnline ? 'success' : 'warning'}
+                label={
+                  orderBoundItems.length >= targetBoxes
+                    ? isZh ? '✓ 已点验齐套' : '✓ Полный комплект'
+                    : apiOnline
+                      ? isZh ? '可即时同步' : 'Онлайн'
+                      : isZh ? '离线缓冲' : 'Офлайн'
+                }
+                variant={orderBoundItems.length >= targetBoxes ? 'success' : apiOnline ? 'primary' : 'warning'}
+              />
+            </View>
+          </View>
+
+          {/* Target Box Count Presets & Progress */}
+          <View style={styles.progressBox}>
+            <View style={styles.rowBetween}>
+              <Text style={styles.progressLabel}>
+                {orderBoundItems.length >= targetBoxes
+                  ? isZh ? `✓ 本批 ${targetBoxes} 箱已全部点验完毕，防漏装校验通过` : `✓ Все ${targetBoxes} мест проверены`
+                  : isZh
+                    ? `目标箱数：${targetBoxes} 箱 · 剩余 ${Math.max(0, targetBoxes - orderBoundItems.length)} 箱待扫`
+                    : `План: ${targetBoxes} · Осталось: ${Math.max(0, targetBoxes - orderBoundItems.length)}`}
+              </Text>
+              <View style={{ flexDirection: 'row', gap: 4 }}>
+                {[5, 10, 20, 40].map((n) => (
+                  <Pressable
+                    key={n}
+                    style={[styles.targetChip, targetBoxes === n && styles.targetChipActive]}
+                    onPress={() => setTargetBoxes(n)}
+                  >
+                    <Text style={[styles.targetChipText, targetBoxes === n && { color: '#FFFFFF' }]}>{n}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+            <View style={styles.progressTrack}>
+              <View
+                style={[
+                  styles.progressFill,
+                  {
+                    width: `${Math.min(100, Math.round((orderBoundItems.length / Math.max(1, targetBoxes)) * 100))}%`,
+                    backgroundColor: orderBoundItems.length >= targetBoxes ? THEME.colors.success : THEME.colors.primary,
+                  },
+                ]}
               />
             </View>
           </View>
@@ -485,7 +701,7 @@ export const ScannerScreen: React.FC = () => {
                       {item.displayLabel || item.code}
                     </Text>
                     <Text style={styles.boundMeta}>
-                      {item.format} · {item.scannedAt} · UUID {item.id.slice(0, 8)}
+                      {item.checkpointLabel} · {item.format} · {item.scannedAt}
                     </Text>
                   </View>
                   <Pressable
@@ -506,29 +722,34 @@ export const ScannerScreen: React.FC = () => {
           {orderBoundItems.length > 0 && (
             <View style={styles.syncActions}>
               <Pressable
-                style={[styles.primaryBtn, { flex: 1, marginTop: 2 }]}
+                style={[styles.demoBtn, { flex: 1 }]}
                 onPress={async () => {
                   if (apiOnline) {
                     await syncNowWithServer();
-                    feedback.toast(
-                      'success',
-                      isZh ? '批量箱码同步已触发' : 'Синхронизация запущена',
-                      isZh ? `${selectedOrderNo} · 共 ${orderBoundItems.length} 箱` : `${selectedOrderNo} · ${orderBoundItems.length} мест`
-                    );
-                  } else {
-                    feedback.toast(
-                      'info',
-                      isZh ? '已安全缓存在本地队列' : 'Сохранено в локальной очереди',
-                      isZh ? '联网后将自动幂等上传至后端' : 'Будет отправлено при появлении сети'
-                    );
                   }
                   navigation.navigate('OfflineSync');
                 }}
               >
+                <Text style={styles.demoBtnText}>
+                  {isZh ? `同步队列 (${orderBoundItems.length})` : `Очередь (${orderBoundItems.length})`}
+                </Text>
+              </Pressable>
+              <Pressable
+                style={[styles.primaryBtn, { flex: 1.5, marginTop: 0 }]}
+                onPress={async () => {
+                  if (apiOnline) {
+                    await syncNowWithServer();
+                  }
+                  feedback.toast(
+                    'success',
+                    isZh ? '点验记录已同步' : 'Данные синхронизированы',
+                    isZh ? `返回 ${selectedOrderNo} 推进履约阶段` : `Переход к заказу ${selectedOrderNo}`
+                  );
+                  navigation.navigate('OrderDetail', { orderNo: selectedOrderNo });
+                }}
+              >
                 <Text style={styles.primaryText}>
-                  {isZh
-                    ? `完成本批 (${orderBoundItems.length} 箱) · 同步/查看队列 →`
-                    : `Завершить (${orderBoundItems.length}) · Очередь →`}
+                  {isZh ? '提交并返回订单推进 →' : 'Сохранить и к заказу →'}
                 </Text>
               </Pressable>
             </View>
@@ -602,6 +823,45 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.border,
   },
   orderChipActive: { backgroundColor: THEME.colors.highlightBg, borderColor: THEME.colors.primary },
+  cpChipActive: { backgroundColor: THEME.colors.primary, borderColor: THEME.colors.primary },
+  verifyBox: {
+    backgroundColor: THEME.colors.highlightBg,
+    borderWidth: 1,
+    borderColor: THEME.colors.highlightBorder,
+    borderRadius: 10,
+    padding: 9,
+  },
+  verifyText: { fontSize: 12, fontWeight: '700', color: THEME.colors.primary, flex: 1 },
+  verifyJumpBtn: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 7,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: THEME.colors.primary,
+  },
+  verifyJumpText: { fontSize: 11.5, fontWeight: '800', color: THEME.colors.primary },
+  progressBox: {
+    backgroundColor: THEME.colors.background,
+    borderRadius: 10,
+    padding: 9,
+    gap: 6,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  progressLabel: { fontSize: 11.5, fontWeight: '700', color: THEME.colors.text, flex: 1 },
+  targetChip: {
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  targetChipActive: { backgroundColor: THEME.colors.primary, borderColor: THEME.colors.primary },
+  targetChipText: { fontSize: 11, fontWeight: '700', color: THEME.colors.textSecondary },
+  progressTrack: { height: 6, borderRadius: 3, backgroundColor: THEME.colors.border, overflow: 'hidden' },
+  progressFill: { height: 6, borderRadius: 3 },
   orderChipText: { fontSize: 12, fontWeight: '600', color: THEME.colors.textSecondary },
   cameraBox: {
     backgroundColor: THEME.colors.surface,

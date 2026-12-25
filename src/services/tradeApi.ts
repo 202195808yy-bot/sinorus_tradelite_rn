@@ -321,6 +321,21 @@ export const tradeApi = {
     return res.data;
   },
 
+  async scanResolveBarcode(code: string, orderId?: number) {
+    const res = await apiClient.post('/documents/scan_resolve/', {
+      code,
+      ...(orderId ? { order_id: orderId } : {}),
+    });
+    return res.data as {
+      matched_type?: 'document' | 'shipment' | 'order' | 'batch_barcode' | string;
+      target_route?: string;
+      order_number?: string;
+      title_zh?: string;
+      title_ru?: string;
+      code?: string;
+    };
+  },
+
   async uploadDocument(payload: {
     order?: number;
     doc_type: number;
