@@ -65,10 +65,20 @@ interface ScannedCarton {
   code: string;
   displayLabel?: string;
   format: string;
+  checkpointKey?: ScanCheckpointKey;
   checkpointLabel: string;
   orderNo: string;
   scannedAt: string;
   synced?: boolean;
+}
+
+function localizeCheckpointLabel(item: ScannedCarton, isZh: boolean): string {
+  const byKey = item.checkpointKey ? SCAN_CHECKPOINTS.find((c) => c.key === item.checkpointKey) : undefined;
+  if (byKey) return `${byKey.icon} ${isZh ? byKey.zh : byKey.ru}`;
+  const raw = item.checkpointLabel || '';
+  const inferred = SCAN_CHECKPOINTS.find((c) => raw.includes(c.zh) || raw.includes(c.ru));
+  if (inferred) return `${inferred.icon} ${isZh ? inferred.zh : inferred.ru}`;
+  return raw;
 }
 
 // Module-level session cache for 0ms instant restore on re-entry (backed by SecureStore via storage.ts)
@@ -325,6 +335,7 @@ export const ScannerScreen: React.FC = () => {
       code: clean,
       displayLabel: isZh ? parsedZh.display : parsedRu.display,
       format: formatLabel,
+      checkpointKey: activeCheckpoint.key,
       checkpointLabel: cpLabel,
       orderNo: selectedOrderNo,
       scannedAt: nowStr,
@@ -772,10 +783,10 @@ export const ScannerScreen: React.FC = () => {
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.boundCode} numberOfLines={1}>
-                      {item.displayLabel || item.code}
+                      {parseScannedSummary(item.code, isZh).display}
                     </Text>
                     <Text style={styles.boundMeta} numberOfLines={1}>
-                      {item.checkpointLabel} · {item.format} · {item.scannedAt}
+                      {localizeCheckpointLabel(item, isZh)} · {item.format} · {item.scannedAt}
                     </Text>
                   </View>
                   {item.synced ? (
