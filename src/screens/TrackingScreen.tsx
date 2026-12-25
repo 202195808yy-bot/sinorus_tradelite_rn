@@ -77,6 +77,10 @@ export const TrackingScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
   }, [route?.params?.shipmentId, route?.params?.orderNo, shipments]);
 
   const localizeTrackLoc = (loc: string) => {
+    const parts = loc.split(' / ');
+    if (parts.length === 2) {
+      return isZh ? parts[1].trim() : parts[0].trim();
+    }
     if (!isZh) return loc;
     return loc
       .replace(/^Отгрузка партии\s*/i, '批次发运 ')
@@ -334,6 +338,28 @@ export const TrackingScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
           })}
         </View>
 
+        {/* Next-step bar for R2 Supplier / R3 Logistics after dispatching */}
+        {canDispatch && (
+          <View style={styles.nextStepRow}>
+            <Pressable
+              style={styles.nextStepSecondary}
+              onPress={() => navigation.navigate('ShipmentDispatch', { orderNo: shp.orderNo })}
+            >
+              <Text style={styles.nextStepSecondaryText}>
+                {isZh ? '+ 继续录入下一批' : '+ Новая партия'}
+              </Text>
+            </Pressable>
+            <Pressable
+              style={styles.nextStepPrimary}
+              onPress={() => navigation.navigate('OrderDetail', { orderNo: shp.orderNo })}
+            >
+              <Text style={styles.nextStepPrimaryText}>
+                {isZh ? '返回订单推进阶段 →' : 'К этапам заказа →'}
+              </Text>
+            </Pressable>
+          </View>
+        )}
+
         {/* R3 / R4 / R6 Only: Report New Checkpoint Milestone (real /add_event/ API) */}
         {canUpdateMilestones && (
           <View style={[styles.card, { borderColor: THEME.colors.highlightBorder }]}>
@@ -433,6 +459,29 @@ const styles = StyleSheet.create({
   evDot: { width: 10, height: 10, borderRadius: 5, marginTop: 5 },
   evTitle: { fontSize: 12.5, fontWeight: '700', color: THEME.colors.text },
   evTime: { fontSize: 11, color: THEME.colors.textSecondary },
+  nextStepRow: { flexDirection: 'row', gap: 10 },
+  nextStepSecondary: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: 11,
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+  },
+  nextStepSecondaryText: { fontSize: 12.5, fontWeight: '700', color: THEME.colors.primary },
+  nextStepPrimary: {
+    flex: 1.2,
+    minHeight: 42,
+    borderRadius: 11,
+    backgroundColor: THEME.colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+  },
+  nextStepPrimaryText: { fontSize: 12.5, fontWeight: '700', color: '#FFFFFF' },
   syncRow: { flexDirection: 'row', gap: 8 },
   input: { backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 10, paddingHorizontal: 10, minHeight: 40, fontSize: 12.5, color: THEME.colors.text },
   syncBtn: { backgroundColor: THEME.colors.primary, borderRadius: 10, paddingHorizontal: 14, justifyContent: 'center' },
