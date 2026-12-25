@@ -198,6 +198,9 @@ export const LoginScreen: React.FC = () => {
     updateServerUrl(urlInput);
     const ok = await pingServer();
     setPinging(false);
+    if (ok) {
+      setErrorMsg(null);
+    }
     feedback.toast(
       ok ? 'success' : 'error',
       ok ? (isZh ? '后端连接正常' : 'Сервер онлайн') : isZh ? '无法连接后端' : 'Сервер недоступен',
@@ -538,6 +541,7 @@ export const LoginScreen: React.FC = () => {
                       onPress={() => {
                         setUrlInput(p.url);
                         updateServerUrl(p.url);
+                        setErrorMsg(null);
                       }}
                     >
                       <Text style={[styles.presetText, urlInput === p.url && { color: THEME.colors.primary }]}>
@@ -550,7 +554,10 @@ export const LoginScreen: React.FC = () => {
                   <TextInput
                     style={[styles.input, { flex: 1 }]}
                     value={urlInput}
-                    onChangeText={setUrlInput}
+                    onChangeText={(v) => {
+                      setUrlInput(v);
+                      setErrorMsg(null);
+                    }}
                     autoCapitalize="none"
                   />
                   <Pressable style={styles.pingBtn} onPress={handlePing} disabled={pinging}>
