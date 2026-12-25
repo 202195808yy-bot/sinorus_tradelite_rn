@@ -1,5 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, RefreshControl, Share } from 'react-native';
+import {
+  View,
+  Text,
+  TextInput,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  RefreshControl,
+  Share,
+  KeyboardAvoidingView,
+  Platform,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { feedback } from '../components/FeedbackHost';
 import { HeaderBar } from '../components/HeaderBar';
@@ -7,15 +18,17 @@ import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
 import { FX_RATES } from '../data/mockData';
 import { getRoleLabel, localizeApiMessage } from '../i18n/translations';
+import { tradeApi } from '../services/tradeApi';
 import { THEME } from '../theme/theme';
 import { RBAC } from '../utils/rbac';
 
 export const PaymentsScreen: React.FC<{ navigation: any; route?: any }> = ({ navigation, route }) => {
-  const { lang, role, payments, fxRates, isSyncing, refreshLiveData, submitPaymentProof, confirmPayment } = useApp();
+  const { lang, role, payments, fxRates, apiOnline, isSyncing, refreshLiveData, submitPaymentProof, confirmPayment } = useApp();
   const isZh = lang === 'zh';
   const [selectedOrderNo, setSelectedOrderNo] = useState<string>(route?.params?.orderNo || '');
   const [filter, setFilter] = useState<'all' | 'pending' | 'submitted' | 'freight'>('all');
-  const [refInput, setRefInput] = useState('CIPS-20261118-90421');
+  const [refMap, setRefMap] = useState<Record<string, string>>({});
+  const getRefFor = (id: string, existing?: string) => refMap[id] ?? existing ?? 'CIPS-20261225-90421';
 
   useEffect(() => {
     if (route?.params?.orderNo) {
@@ -107,8 +120,15 @@ export const PaymentsScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
           </Pressable>
         }
       />
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 24}
+      >
       <ScrollView
         contentContainerStyle={styles.body}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={refreshLiveData} />}
       >
         <Pressable style={styles.fxBanner} onPress={() => navigation.navigate('FXCenter')}>
@@ -188,11 +208,21 @@ export const PaymentsScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
                   label={
                     p.status === 'confirmed'
                       ? isZh ? '已核销' : 'Подтверждён'
+                      : p.status === 'disputed'
+                      ? isZh ? '⚠ 未到账争议' : '⚠ Спор (не поступило)'
                       : p.status === 'submitted'
                       ? isZh ? '买方已付 · 待核销' : 'Оплачен · ждёт R5'
                       : isZh ? '待买方付款' : 'К оплате'
                   }
-                  variant={p.status === 'confirmed' ? 'success' : p.status === 'submitted' ? 'primary' : 'warning'}
+                  variant={
+                    p.status === 'confirmed'
+                      ? 'success'
+                      : p.status === 'disputed'
+                      ? 'error'
+                      : p.status === 'submitted'
+                      ? 'primary'
+                      : 'warning'
+                  }
                 />
               </View>
               <Text style={styles.invTitle}>{p.number} · {p.orderNo}</Text>
@@ -226,7 +256,39 @@ export const PaymentsScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
                         </Pressable>
                         <Pressable
                           style={[styles.actionBtn, { backgroundColor: THEME.colors.errorBg, flex: 1 }]}
-                          onPress={() => feedback.toast('error', isZh ? '已标记争议' : 'Спор открыт', p.number)}
+                          onPress={() => {
+                            feedback.dialog({
+                              tone: 'warning',
+                              title: isZh ? '标记未到账争议？' : 'Открыть спор по оплате?',
+                              message: isZh
+                                ? `将把 ${p.number}（${p.orderNo}）标记为「未到账争议」，并退回买方重新核对或补传银行水单号。`
+                                : `Счёт ${p.number} (${p.orderNo}) будет переведён в статус «Спор» для повторной проверки покупателем.`,
+                              buttons: [
+                                { text: isZh ? '取消' : 'Отмена', style: 'cancel' },
+                                {
+                                  text: isZh ? '确认标记未到账' : 'Подтвердить спор',
+                                  style: 'danger',
+                                  onPress: async () => {
+                                    try {
+                                      const numId = Number(p.id);
+                                      if (apiOnline && !Number.isNaN(numId)) {
+                                        await tradeApi.disputePayment(numId);
+                                        await refreshLiveData();
+                                      }
+                                      feedback.toast(
+                                        'warning',
+                                        isZh ? '已标记未到账争议' : 'Спор открыт',
+                                        isZh ? `${p.number} · 已通知买方重新核对水单` : `${p.number} · Уведомление отправлено`
+                                      );
+                                    } catch (err: any) {
+                                      const msg = err?.response?.data?.detail || (isZh ? '仅卖方财务或管理员可标记争议' : 'Ошибка');
+                                      feedback.toast('error', isZh ? '操作受限' : 'Ошибка', localizeApiMessage(String(msg), lang));
+                                    }
+                                  },
+                                },
+                              ],
+                            });
+                          }}
                         >
                           <Text style={[styles.actionBtnText, { color: THEME.colors.error }]}>{isZh ? '未到账' : 'Спор'}</Text>
                         </Pressable>
@@ -239,21 +301,33 @@ export const PaymentsScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
                       </Text>
                     )}
 
-                    {p.status === 'pending' && allowSubmit && (
+                    {(p.status === 'pending' || p.status === 'disputed') && allowSubmit && (
                       <View style={styles.btnRow}>
-                        <TextInput style={[styles.input, { flex: 1 }]} value={refInput} onChangeText={setRefInput} placeholder="CIPS / SWIFT" />
+                        <TextInput
+                          style={[styles.input, { flex: 1 }]}
+                          value={getRefFor(p.id, p.bankRef)}
+                          onChangeText={(v) => setRefMap((prev) => ({ ...prev, [p.id]: v }))}
+                          placeholder="CIPS / SWIFT"
+                        />
                         <Pressable
                           style={[styles.actionBtn, { backgroundColor: THEME.colors.primary, paddingHorizontal: 14 }]}
                           onPress={async () => {
+                            const val = getRefFor(p.id, p.bankRef).trim();
+                            if (!val) {
+                              feedback.toast('warning', isZh ? '请输入银行流水号' : 'Введите номер перевода');
+                              return;
+                            }
                             try {
-                              await submitPaymentProof(p.id, refInput);
-                              feedback.toast('success', isZh ? '付款凭证已提交至后端' : 'Платёж отправлен на сервер', refInput);
+                              await submitPaymentProof(p.id, val);
+                              feedback.toast('success', isZh ? '付款凭证已提交至后端' : 'Платёж отправлен на сервер', val);
                             } catch (err: any) {
                               feedback.toast('error', isZh ? '提交未通过' : 'Ошибка отправки', localizeApiMessage(String(err || ''), lang));
                             }
                           }}
                         >
-                          <Text style={styles.actionBtnText}>{isZh ? '提交凭证' : 'Отправить'}</Text>
+                          <Text style={styles.actionBtnText}>
+                            {p.status === 'disputed' ? (isZh ? '重提凭证' : 'Повторить') : (isZh ? '提交凭证' : 'Отправить')}
+                          </Text>
                         </Pressable>
                       </View>
                     )}
@@ -265,13 +339,14 @@ export const PaymentsScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
           })
         )}
       </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: THEME.colors.background },
-  body: { padding: 16, gap: 12, paddingBottom: 32 },
+  body: { padding: 16, gap: 12, paddingBottom: 120 },
   fxBanner: { backgroundColor: THEME.colors.highlightBg, borderWidth: 1, borderColor: THEME.colors.highlightBorder, borderRadius: 12, padding: 12, gap: 3 },
   fxText: { fontSize: 12.5, fontWeight: '800', color: THEME.colors.primary },
   fxSub: { fontSize: 11, color: THEME.colors.textSecondary },

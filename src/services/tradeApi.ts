@@ -391,6 +391,11 @@ export const tradeApi = {
     return res.data;
   },
 
+  async disputePayment(paymentId: number) {
+    const res = await apiClient.post(`/payments/${paymentId}/dispute/`, {});
+    return res.data;
+  },
+
   async fetchThreads() {
     const res = await apiClient.get('/threads/');
     return Array.isArray(res.data) ? res.data : res.data?.results || [];
