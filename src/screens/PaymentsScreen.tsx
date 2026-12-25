@@ -202,54 +202,64 @@ export const PaymentsScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
               </Text>
               {p.bankRef ? <Text style={styles.refText}>{p.channel}: {p.bankRef}</Text> : null}
 
-              {p.status === 'submitted' && RBAC.canConfirmPayment(role) && (
-                <View style={styles.btnRow}>
-                  <Pressable
-                    style={[styles.actionBtn, { backgroundColor: THEME.colors.success, flex: 2 }]}
-                    onPress={async () => {
-                      try {
-                        await confirmPayment(p.id);
-                        feedback.toast('success', isZh ? '已核销到账' : 'Оплата подтверждена', `${p.number} (${p.bankRef})`);
-                      } catch (err: any) {
-                        feedback.toast('error', isZh ? '核销失败' : 'Ошибка', localizeApiMessage(String(err || ''), lang));
-                      }
-                    }}
-                  >
-                    <Text style={styles.actionBtnText}>{isZh ? '✓ 确认到账核销' : '✓ Подтвердить'}</Text>
-                  </Pressable>
-                  <Pressable
-                    style={[styles.actionBtn, { backgroundColor: THEME.colors.errorBg, flex: 1 }]}
-                    onPress={() => feedback.toast('error', isZh ? '已标记争议' : 'Спор открыт', p.number)}
-                  >
-                    <Text style={[styles.actionBtnText, { color: THEME.colors.error }]}>{isZh ? '未到账' : 'Спор'}</Text>
-                  </Pressable>
-                </View>
-              )}
+              {(() => {
+                const allowConfirm =
+                  typeof p.canConfirmReceipt === 'boolean' ? p.canConfirmReceipt : RBAC.canConfirmPayment(role);
+                const allowSubmit =
+                  typeof p.canSubmitProof === 'boolean' ? p.canSubmitProof : RBAC.canSubmitPayment(role);
+                return (
+                  <>
+                    {p.status === 'submitted' && allowConfirm && (
+                      <View style={styles.btnRow}>
+                        <Pressable
+                          style={[styles.actionBtn, { backgroundColor: THEME.colors.success, flex: 2 }]}
+                          onPress={async () => {
+                            try {
+                              await confirmPayment(p.id);
+                              feedback.toast('success', isZh ? '已核销到账' : 'Оплата подтверждена', `${p.number} (${p.bankRef})`);
+                            } catch (err: any) {
+                              feedback.toast('error', isZh ? '核销失败' : 'Ошибка', localizeApiMessage(String(err || ''), lang));
+                            }
+                          }}
+                        >
+                          <Text style={styles.actionBtnText}>{isZh ? '✓ 确认到账核销' : '✓ Подтвердить'}</Text>
+                        </Pressable>
+                        <Pressable
+                          style={[styles.actionBtn, { backgroundColor: THEME.colors.errorBg, flex: 1 }]}
+                          onPress={() => feedback.toast('error', isZh ? '已标记争议' : 'Спор открыт', p.number)}
+                        >
+                          <Text style={[styles.actionBtnText, { color: THEME.colors.error }]}>{isZh ? '未到账' : 'Спор'}</Text>
+                        </Pressable>
+                      </View>
+                    )}
 
-              {p.status === 'submitted' && !RBAC.canConfirmPayment(role) && (
-                <Text style={styles.meta}>
-                  {isZh ? '⏳ 已提交水单，等待卖方财务 (R5) 确认到账' : '⏳ Платёж отправлен, ожидание подтверждения финансиста R5'}
-                </Text>
-              )}
+                    {p.status === 'submitted' && !allowConfirm && (
+                      <Text style={styles.meta}>
+                        {isZh ? '⏳ 已提交水单，等待卖方财务 (R5) 确认到账' : '⏳ Платёж отправлен, ожидание подтверждения финансиста R5'}
+                      </Text>
+                    )}
 
-              {p.status === 'pending' && RBAC.canSubmitPayment(role) && (
-                <View style={styles.btnRow}>
-                  <TextInput style={[styles.input, { flex: 1 }]} value={refInput} onChangeText={setRefInput} placeholder="CIPS / SWIFT" />
-                  <Pressable
-                    style={[styles.actionBtn, { backgroundColor: THEME.colors.primary, paddingHorizontal: 14 }]}
-                    onPress={async () => {
-                      try {
-                        await submitPaymentProof(p.id, refInput);
-                        feedback.toast('success', isZh ? '付款凭证已提交至后端' : 'Платёж отправлен на сервер', refInput);
-                      } catch (err: any) {
-                        feedback.toast('error', isZh ? '提交未通过' : 'Ошибка отправки', localizeApiMessage(String(err || ''), lang));
-                      }
-                    }}
-                  >
-                    <Text style={styles.actionBtnText}>{isZh ? '提交凭证' : 'Отправить'}</Text>
-                  </Pressable>
-                </View>
-              )}
+                    {p.status === 'pending' && allowSubmit && (
+                      <View style={styles.btnRow}>
+                        <TextInput style={[styles.input, { flex: 1 }]} value={refInput} onChangeText={setRefInput} placeholder="CIPS / SWIFT" />
+                        <Pressable
+                          style={[styles.actionBtn, { backgroundColor: THEME.colors.primary, paddingHorizontal: 14 }]}
+                          onPress={async () => {
+                            try {
+                              await submitPaymentProof(p.id, refInput);
+                              feedback.toast('success', isZh ? '付款凭证已提交至后端' : 'Платёж отправлен на сервер', refInput);
+                            } catch (err: any) {
+                              feedback.toast('error', isZh ? '提交未通过' : 'Ошибка отправки', localizeApiMessage(String(err || ''), lang));
+                            }
+                          }}
+                        >
+                          <Text style={styles.actionBtnText}>{isZh ? '提交凭证' : 'Отправить'}</Text>
+                        </Pressable>
+                      </View>
+                    )}
+                  </>
+                );
+              })()}
             </View>
           );
           })

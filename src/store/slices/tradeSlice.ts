@@ -386,6 +386,8 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
             counterpartyRu: p.supplier_company_ru || 'Поставщик',
             noteZh,
             noteRu,
+            canSubmitProof: typeof p.can_submit_proof === 'boolean' ? p.can_submit_proof : undefined,
+            canConfirmReceipt: typeof p.can_confirm_receipt === 'boolean' ? p.can_confirm_receipt : undefined,
           };
         })
       : null;

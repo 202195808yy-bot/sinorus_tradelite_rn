@@ -182,6 +182,8 @@ export interface PaymentItem {
   counterpartyRu: string;
   noteZh: string;
   noteRu: string;
+  canSubmitProof?: boolean;
+  canConfirmReceipt?: boolean;
 }
 
 export interface ChatThread {

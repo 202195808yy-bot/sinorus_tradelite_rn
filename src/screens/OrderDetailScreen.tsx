@@ -151,7 +151,7 @@ const STAGE_DEFS: StageDef[] = [
     ru: '7. Расчёт и архив',
     ownerZh: 'R5 财务专员',
     ownerRu: 'R5 Финансы',
-    allowedRoles: ['R5_FINANCE', 'R1_BUYER', 'R6_ADMIN'],
+    allowedRoles: ['R5_FINANCE', 'R6_ADMIN'],
     ctaZh: '核销归档',
     ctaRu: 'Закрыть',
     placeholderZh: '填写 CIPS/SWIFT 银行回单号及尾款核销备注…',
