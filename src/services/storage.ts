@@ -13,6 +13,8 @@ const KEYS = {
   CUSTOM_TODOS: 'sinorus_custom_todos',
   READ_THREADS: 'sinorus_read_threads',
   INCIDENT_PHOTOS: 'sinorus_incident_photos',
+  SCANNED_CARTONS: 'sinorus_scanned_cartons',
+  TARGET_BOXES: 'sinorus_target_boxes',
 };
 
 // In-memory fallback so storage never crashes in Expo Go / Web / Simulator
@@ -95,6 +97,52 @@ export const storage = {
       await safeSet(KEYS.SYNC_QUEUE, serialized);
     } else {
       memStore.set(KEYS.SYNC_QUEUE, serialized);
+    }
+  },
+
+  async saveScannedCartons(items: any[]) {
+    const serialized = JSON.stringify(items);
+    memStore.set(KEYS.SCANNED_CARTONS, serialized);
+    if (serialized.length < 1900) {
+      await safeSet(KEYS.SCANNED_CARTONS, serialized);
+    } else {
+      // Persist latest items that fit SecureStore 2KB limit across cold restarts
+      const compact = JSON.stringify(items.slice(0, 12));
+      if (compact.length < 1900) {
+        await safeSet(KEYS.SCANNED_CARTONS, compact);
+      }
+    }
+  },
+
+  async loadScannedCartons(): Promise<any[]> {
+    const inMem = memStore.get(KEYS.SCANNED_CARTONS);
+    const raw = inMem ?? (await safeGet(KEYS.SCANNED_CARTONS));
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async saveTargetBoxes(map: Record<string, number>) {
+    const serialized = JSON.stringify(map);
+    memStore.set(KEYS.TARGET_BOXES, serialized);
+    if (serialized.length < 1900) {
+      await safeSet(KEYS.TARGET_BOXES, serialized);
+    }
+  },
+
+  async loadTargetBoxes(): Promise<Record<string, number>> {
+    const inMem = memStore.get(KEYS.TARGET_BOXES);
+    const raw = inMem ?? (await safeGet(KEYS.TARGET_BOXES));
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
     }
   },
 
