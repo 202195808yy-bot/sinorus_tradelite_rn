@@ -39,9 +39,9 @@ function getQuickActionsForRole(role: UserRole, pendingSync: number): QuickActio
     case 'R3_LOGISTICS':
       return [
         { ic: '⊞', zh: '扫码绑定', ru: 'Сканер', route: 'Scanner', bg: THEME.colors.highlightBg },
+        { ic: '🚛', zh: '登记发运', ru: 'Отгрузка', route: 'ShipmentDispatch', bg: THEME.colors.successBg },
         { ic: '🧭', zh: '物流跟踪', ru: 'Трекинг', route: 'Tracking', bg: THEME.colors.railBg },
         { ic: '⚠', zh: '异常上报', ru: 'Инциденты', route: 'Incidents', bg: THEME.colors.warningBg },
-        offlineTile,
       ];
     case 'R4_CUSTOMS':
       return [
@@ -283,10 +283,12 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
     { k: 'payment', zh: '结算', ru: 'Оплаты', count: liveEvents.filter((e) => classifyFeedEvent(e.eventType) === 'payment').length },
   ];
 
-  const attentionCount = Math.max(activeTodos.length, (dashboard?.attentionRequired ?? 0) - completedTodoIds.length);
+  const attentionCount = activeTodos.length;
   const urgentCount = activeTodos.filter((t) => t.urgent || t.category === 'overdue').length;
-  const activeOrdersCount = dashboard?.activeOrders ?? orders.length;
-  const riskTotal = expiringDocsCount + openIncidentsCount;
+  const docRiskCount = activeTodos.filter((t) => t.category === 'doc').length;
+  const incidentRiskCount = activeTodos.filter((t) => t.category === 'overdue').length;
+  const activeOrdersCount = orders.filter((o) => o.progress < 1).length;
+  const riskTotal = docRiskCount + incidentRiskCount;
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
@@ -381,7 +383,7 @@ export const HomeScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
               <Text style={[styles.kpiVal, { color: riskTotal > 0 ? THEME.colors.error : THEME.colors.text }]}>{riskTotal}</Text>
               <Text style={styles.kpiLabel}>{isZh ? '预警与异常' : 'Риски'}</Text>
               <Text style={styles.kpiSub}>
-                {isZh ? `${expiringDocsCount} 单证 · ${openIncidentsCount} 异常` : `${expiringDocsCount} док. · ${openIncidentsCount} инц.`}
+                {isZh ? `${docRiskCount} 单证 · ${incidentRiskCount} 异常` : `${docRiskCount} док. · ${incidentRiskCount} инц.`}
               </Text>
             </Pressable>
           </View>
