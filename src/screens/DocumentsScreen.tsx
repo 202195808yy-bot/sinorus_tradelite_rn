@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -12,6 +12,7 @@ import {
   Linking,
   Modal,
 } from 'react-native';
+import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AccessDeniedCard } from '../components/AccessDeniedCard';
@@ -118,6 +119,11 @@ export const DocumentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
   } | null>(null);
   const [verifyChecks, setVerifyChecks] = useState<[boolean, boolean, boolean]>([true, true, true]);
   const [verifyNote, setVerifyNote] = useState('');
+  const [camPerm, requestCamPerm] = useCameraPermissions();
+  const [showDocCamera, setShowDocCamera] = useState(false);
+  const [camTorch, setCamTorch] = useState(false);
+  const [capturingPhoto, setCapturingPhoto] = useState(false);
+  const docCameraRef = useRef<CameraView | null>(null);
 
   // -1 = All Orders in list; matrix & upload always bind to a concrete order index (>= 0)
   const [selectedOrderIdx, setSelectedOrderIdx] = useState<number>(-1);
@@ -393,38 +399,87 @@ export const DocumentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
   };
 
   const handlePickFromCamera = async () => {
-    const perm = await ImagePicker.requestCameraPermissionsAsync();
-    if (!perm.granted) {
-      feedback.dialog({
-        tone: 'warning',
-        title: isZh ? '需要相机权限' : 'Требуется доступ к камере',
-        message: isZh ? '请在手机系统设置中允许访问相机以拍摄报关单证。' : 'Разрешите доступ к камере в настройках телефона.',
-        buttons: [{ text: isZh ? '我知道了' : 'Понятно', style: 'primary' }],
-      });
-      return;
+    try {
+      const granted = camPerm?.granted ? true : (await requestCamPerm()).granted;
+      if (!granted) {
+        feedback.dialog({
+          tone: 'warning',
+          title: isZh ? '需要相机权限' : 'Требуется доступ к камере',
+          message: isZh
+            ? '请在手机系统设置中允许访问相机以拍摄报关单证。'
+            : 'Разрешите доступ к камере в настройках телефона.',
+          buttons: [
+            { text: isZh ? '取消' : 'Отмена', style: 'cancel' },
+            { text: isZh ? '去系统设置' : 'Настройки', style: 'primary', onPress: () => Linking.openSettings().catch(() => {}) },
+          ],
+        });
+        return;
+      }
+      setCamTorch(false);
+      setShowDocCamera(true);
+    } catch (err: any) {
+      feedback.toast(
+        'error',
+        isZh ? '相机启动失败' : 'Ошибка камеры',
+        String(err?.message || (isZh ? '请改用「从相册选图」上传' : 'Используйте выбор из галереи'))
+      );
     }
-    const res = await ImagePicker.launchCameraAsync({ quality: 0.8 });
-    if (!res.canceled && res.assets?.[0]) {
-      const a = res.assets[0];
-      setPickedPhoto({ uri: a.uri, name: a.fileName || `doc_${Date.now()}.jpg`, mimeType: a.mimeType || 'image/jpeg' });
+  };
+
+  const handleCaptureDocPhoto = async () => {
+    if (!docCameraRef.current || capturingPhoto) return;
+    setCapturingPhoto(true);
+    try {
+      const shot = await docCameraRef.current.takePictureAsync({ quality: 0.85 });
+      if (shot?.uri) {
+        setPickedPhoto({
+          uri: shot.uri,
+          name: `doc_scan_${Date.now()}.jpg`,
+          mimeType: 'image/jpeg',
+        });
+        setShowDocCamera(false);
+        feedback.toast(
+          'success',
+          isZh ? '纸质单证拍摄完成' : 'Фото документа готово',
+          isZh ? '请核对清晰度后点击底部「确认上传」' : 'Проверьте чёткость и нажмите «Загрузить»'
+        );
+      }
+    } catch (err: any) {
+      feedback.toast(
+        'error',
+        isZh ? '拍照失败' : 'Ошибка съёмки',
+        String(err?.message || (isZh ? '请重试或改用相册选图' : 'Повторите попытку'))
+      );
+    } finally {
+      setCapturingPhoto(false);
     }
   };
 
   const handlePickFromGallery = async () => {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      feedback.dialog({
-        tone: 'warning',
-        title: isZh ? '需要相册权限' : 'Требуется доступ к галерее',
-        message: isZh ? '请允许访问手机相册以选择单证照片。' : 'Разрешите доступ к галерее в настройках телефона.',
-        buttons: [{ text: isZh ? '我知道了' : 'Понятно', style: 'primary' }],
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        feedback.dialog({
+          tone: 'warning',
+          title: isZh ? '需要相册权限' : 'Требуется доступ к галерее',
+          message: isZh ? '请允许访问手机相册以选择单证照片。' : 'Разрешите доступ к галерее в настройках телефона.',
+          buttons: [
+            { text: isZh ? '取消' : 'Отмена', style: 'cancel' },
+            { text: isZh ? '去系统设置' : 'Настройки', style: 'primary', onPress: () => Linking.openSettings().catch(() => {}) },
+          ],
+        });
+        return;
+      }
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.85,
       });
-      return;
-    }
-    const res = await ImagePicker.launchImageLibraryAsync({ quality: 0.85 });
-    if (!res.canceled && res.assets?.[0]) {
-      const a = res.assets[0];
-      setPickedPhoto({ uri: a.uri, name: a.fileName || `doc_${Date.now()}.jpg`, mimeType: a.mimeType || 'image/jpeg' });
+      if (!res.canceled && res.assets?.[0]) {
+        const a = res.assets[0];
+        setPickedPhoto({ uri: a.uri, name: a.fileName || `doc_${Date.now()}.jpg`, mimeType: a.mimeType || 'image/jpeg' });
+      }
+    } catch (err: any) {
+      feedback.toast('error', isZh ? '选图失败' : 'Ошибка галереи', String(err?.message || ''));
     }
   };
 
@@ -1485,6 +1540,67 @@ export const DocumentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
           })()}
         </View>
       </Modal>
+
+      {/* In-App A4 Document Camera Modal (avoids Android OEM Intent issues) */}
+      <Modal
+        visible={showDocCamera}
+        animationType="slide"
+        onRequestClose={() => setShowDocCamera(false)}
+      >
+        <View style={styles.docCamRoot}>
+          <CameraView
+            ref={docCameraRef}
+            style={StyleSheet.absoluteFill}
+            facing="back"
+            enableTorch={camTorch}
+          />
+          <SafeAreaView style={styles.docCamOverlay} edges={['top', 'bottom']}>
+            <View style={styles.docCamTopBar}>
+              <Pressable style={styles.docCamPill} onPress={() => setShowDocCamera(false)}>
+                <Text style={styles.docCamPillText}>✕ {isZh ? '关闭' : 'Закрыть'}</Text>
+              </Pressable>
+              <Text style={styles.docCamHeaderTitle}>
+                {isZh ? '纸质报关单证拍摄' : 'Съёмка документа'}
+              </Text>
+              <Pressable
+                style={[styles.docCamPill, camTorch && styles.docCamPillActive]}
+                onPress={() => setCamTorch((v) => !v)}
+              >
+                <Text style={styles.docCamPillText}>
+                  {camTorch ? (isZh ? '🔦 关灯' : '🔦 Выкл') : (isZh ? '🔦 补光' : '🔦 Свет')}
+                </Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.docCamFrameWrap} pointerEvents="none">
+              <View style={styles.docCamA4Frame}>
+                <Text style={styles.docCamGuideText}>
+                  {isZh
+                    ? '请将纸质单证四角对齐框内，保持印章与文字清晰'
+                    : 'Выровняйте документ по рамке — печать и текст должны быть чёткими'}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.docCamBottomBar}>
+              <Pressable
+                style={[styles.shutterOuter, capturingPhoto && { opacity: 0.6 }]}
+                onPress={handleCaptureDocPhoto}
+                disabled={capturingPhoto}
+              >
+                {capturingPhoto ? (
+                  <ActivityIndicator size="small" color={THEME.colors.primary} />
+                ) : (
+                  <View style={styles.shutterInner} />
+                )}
+              </Pressable>
+              <Text style={styles.docCamShutterHint}>
+                {isZh ? '点击拍照 · 自动生成高清扫描件' : 'Нажмите для съёмки'}
+              </Text>
+            </View>
+          </SafeAreaView>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 };
@@ -1538,6 +1654,20 @@ const styles = StyleSheet.create({
   verifyCancelText: { fontSize: 13, fontWeight: '700', color: THEME.colors.textSecondary },
   verifyConfirmBtn: { flex: 1.6, minHeight: 42, borderRadius: 10, backgroundColor: THEME.colors.success, alignItems: 'center', justifyContent: 'center' },
   verifyConfirmText: { fontSize: 13, fontWeight: '800', color: '#FFFFFF' },
+  docCamRoot: { flex: 1, backgroundColor: '#000' },
+  docCamOverlay: { flex: 1, justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12 },
+  docCamTopBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  docCamHeaderTitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
+  docCamPill: { backgroundColor: 'rgba(15, 23, 42, 0.7)', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)' },
+  docCamPillActive: { backgroundColor: '#D97706', borderColor: '#FDE68A' },
+  docCamPillText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  docCamFrameWrap: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: 20 },
+  docCamA4Frame: { width: '90%', aspectRatio: 0.72, maxHeight: '85%', borderWidth: 2, borderColor: '#38BDF8', borderRadius: 14, backgroundColor: 'rgba(56,189,248,0.04)', justifyContent: 'flex-end', alignItems: 'center', padding: 12 },
+  docCamGuideText: { color: '#E0F2FE', fontSize: 12, fontWeight: '700', textAlign: 'center', backgroundColor: 'rgba(15,23,42,0.65)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 },
+  docCamBottomBar: { alignItems: 'center', gap: 8, paddingBottom: 10 },
+  shutterOuter: { width: 72, height: 72, borderRadius: 36, borderWidth: 4, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.2)' },
+  shutterInner: { width: 56, height: 56, borderRadius: 28, backgroundColor: '#FFFFFF' },
+  docCamShutterHint: { color: '#E2E8F0', fontSize: 12, fontWeight: '600' },
   progressTitle: { fontSize: 13, fontWeight: '800', color: THEME.colors.text, flex: 1 },
   progressPct: { fontSize: 12.5, fontWeight: '800', color: THEME.colors.warning },
   track: { height: 7, borderRadius: 4, backgroundColor: THEME.colors.border, overflow: 'hidden' },
