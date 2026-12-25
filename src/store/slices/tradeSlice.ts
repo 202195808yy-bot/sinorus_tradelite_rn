@@ -403,7 +403,7 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
           mode: (s.transport_mode as TransportMode) || 'rail',
           qty: Number(String(s.shipped_qty || '1000').replace(/[^\d.]/g, '')) || 1000,
           vehicleOrContainer: s.vehicle_no || 'MSCU-482910-7',
-          docRef: s.doc_ref || s.tracking_no || 'SMGS-2026-001',
+          docRef: s.tracking_no || s.doc_ref || 'SMGS-2026-001',
           carrierZh: s.carrier_name_cn || '欧亚跨境物流有限公司',
           carrierRu: s.carrier_name_ru || 'ООО «ЕвразияТрансЛогистик»',
           freightCny: Number(s.freight_cost || 0),

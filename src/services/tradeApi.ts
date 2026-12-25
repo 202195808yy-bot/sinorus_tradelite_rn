@@ -232,6 +232,11 @@ export const tradeApi = {
     return res.data;
   },
 
+  async updateShipment(shipmentId: number, payload: { tracking_no?: string; vehicle_no?: string }) {
+    const res = await apiClient.patch(`/shipments/${shipmentId}/`, payload);
+    return res.data;
+  },
+
   async addTrackingEvent(shipmentId: number, payload: { location: string; status_code: string }) {
     const res = await apiClient.post(`/shipments/${shipmentId}/add_event/`, payload);
     return res.data;

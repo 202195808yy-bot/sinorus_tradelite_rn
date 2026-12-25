@@ -8,6 +8,7 @@ import {
   StyleSheet,
   RefreshControl,
   ActivityIndicator,
+  Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { feedback } from '../components/FeedbackHost';
@@ -63,6 +64,12 @@ export const TrackingScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
   const [provider, setProvider] = useState<'17track' | 'cdek' | 'sf' | 'rzd'>('17track');
   const [trackInput, setTrackInput] = useState('');
   const [syncingCarrier, setSyncingCarrier] = useState(false);
+
+  // R2 / R3 / R6 edit tracking_no & vehicle_no modal state
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [editDocRef, setEditDocRef] = useState('');
+  const [editVehicleNo, setEditVehicleNo] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const shp = shipments.find((s) => s.id === batchId) || shipments[0] || MOCK_SHIPMENTS[0];
   const tm = TRANSPORT_META[shp.mode];
@@ -268,7 +275,19 @@ export const TrackingScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
             <Pressable onPress={() => navigation.navigate('OrderDetail', { orderNo: shp.orderNo })}>
               <Text style={styles.orderLink}>📦 {shp.orderNo} →</Text>
             </Pressable>
-            <StatusPill label={shp.docRef} variant="neutral" />
+            <Pressable
+              style={[styles.docRefPill, canDispatch && !isDelivered && styles.docRefPillEditable]}
+              onPress={() => {
+                if (!canDispatch || isDelivered) return;
+                setEditDocRef(shp.docRef || '');
+                setEditVehicleNo(shp.vehicleOrContainer || '');
+                setShowEditModal(true);
+              }}
+            >
+              <Text style={styles.docRefText} numberOfLines={1}>
+                {shp.docRef}{canDispatch && !isDelivered ? ' ✎' : ''}
+              </Text>
+            </Pressable>
           </View>
 
           <View style={styles.rowBetween}>
@@ -428,6 +447,96 @@ export const TrackingScreen: React.FC<{ navigation: any; route?: any }> = ({ nav
           </View>
         )}
       </ScrollView>
+
+      {/* Edit Waybill / Vehicle Modal (R2 / R3 / R6 before delivery) */}
+      <Modal
+        visible={showEditModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowEditModal(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <View style={styles.rowBetween}>
+              <Text style={styles.modalTitle}>
+                ✎ {isZh ? '修改运单号与车柜信息' : 'Изменить накладную и транспорт'}
+              </Text>
+              <Pressable onPress={() => setShowEditModal(false)}>
+                <Text style={styles.modalClose}>✕</Text>
+              </Pressable>
+            </View>
+            <Text style={styles.modalSub}>
+              {shp.orderNo} · {shp.number}（{isZh ? '适用于口岸换装、换车或补录正式运单号' : 'Смена авто, перегруз на КПП или уточнение номера'}）
+            </Text>
+
+            <Text style={styles.modalLabel}>
+              {isZh ? `关联运输单据号 (${tm.docCode}) *` : `Номер накладной (${tm.docCode}) *`}
+            </Text>
+            <TextInput
+              style={styles.input}
+              value={editDocRef}
+              onChangeText={setEditDocRef}
+              placeholder={`${tm.docCode}-2026-8841`}
+              placeholderTextColor={THEME.colors.textSecondary}
+              autoCapitalize="characters"
+            />
+
+            <Text style={styles.modalLabel}>{isZh ? tm.vehicleZh : tm.vehicleRu}</Text>
+            <TextInput
+              style={styles.input}
+              value={editVehicleNo}
+              onChangeText={setEditVehicleNo}
+              placeholder={isZh ? '如 MSCU-482910-7 (40HQ)' : 'Напр. MSCU-482910-7'}
+              placeholderTextColor={THEME.colors.textSecondary}
+            />
+
+            <View style={styles.modalActions}>
+              <Pressable style={styles.modalCancelBtn} onPress={() => setShowEditModal(false)}>
+                <Text style={styles.modalCancelText}>{isZh ? '取消' : 'Отмена'}</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.modalSaveBtn, savingEdit && { opacity: 0.6 }]}
+                disabled={savingEdit}
+                onPress={async () => {
+                  const cleanRef = editDocRef.trim();
+                  if (!cleanRef) {
+                    feedback.toast('warning', isZh ? '运单号不能为空' : 'Введите номер накладной');
+                    return;
+                  }
+                  setSavingEdit(true);
+                  try {
+                    const numId = Number(shp.id);
+                    if (apiOnline && !Number.isNaN(numId)) {
+                      await tradeApi.updateShipment(numId, {
+                        tracking_no: cleanRef,
+                        vehicle_no: editVehicleNo.trim() || shp.vehicleOrContainer,
+                      });
+                      await Promise.all([refreshLiveData(), loadLiveShipments()]);
+                    }
+                    setShowEditModal(false);
+                    feedback.toast(
+                      'success',
+                      isZh ? '运单信息已更新' : 'Данные отгрузки обновлены',
+                      `${shp.orderNo} · ${cleanRef}`
+                    );
+                  } catch (err: any) {
+                    const msg = err?.response?.data?.detail || (isZh ? '修改失败，请检查权限或网络' : 'Ошибка обновления');
+                    feedback.toast('error', isZh ? '更新失败' : 'Ошибка', localizeApiMessage(String(msg), lang));
+                  } finally {
+                    setSavingEdit(false);
+                  }
+                }}
+              >
+                {savingEdit ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.modalSaveText}>{isZh ? '保存修改' : 'Сохранить'}</Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 };
@@ -445,6 +554,20 @@ const styles = StyleSheet.create({
   routeCard: { backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.highlightBorder, borderRadius: 14, padding: 14, gap: 10 },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 },
   orderLink: { fontSize: 13, fontWeight: '800', color: THEME.colors.primary },
+  docRefPill: {
+    maxWidth: '56%',
+    backgroundColor: THEME.colors.background,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  docRefPillEditable: {
+    backgroundColor: THEME.colors.highlightBg,
+    borderColor: THEME.colors.highlightBorder,
+  },
+  docRefText: { fontSize: 11.5, fontWeight: '700', color: THEME.colors.primary },
   qtyText: { fontSize: 11.5, color: THEME.colors.textSecondary, flexShrink: 1, textAlign: 'right' },
   corridor: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6 },
   node: { alignItems: 'center', gap: 4 },
@@ -486,4 +609,15 @@ const styles = StyleSheet.create({
   input: { backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 10, paddingHorizontal: 10, minHeight: 40, fontSize: 12.5, color: THEME.colors.text },
   syncBtn: { backgroundColor: THEME.colors.primary, borderRadius: 10, paddingHorizontal: 14, justifyContent: 'center' },
   syncBtnText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '700' },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.48)', justifyContent: 'center', padding: 18 },
+  modalCard: { backgroundColor: THEME.colors.surface, borderRadius: 16, padding: 16, gap: 10, borderWidth: 1, borderColor: THEME.colors.border },
+  modalTitle: { fontSize: 15, fontWeight: '800', color: THEME.colors.text, flex: 1 },
+  modalClose: { fontSize: 16, fontWeight: '700', color: THEME.colors.textSecondary, paddingHorizontal: 6 },
+  modalSub: { fontSize: 11.5, color: THEME.colors.textSecondary, lineHeight: 16 },
+  modalLabel: { fontSize: 12, fontWeight: '700', color: THEME.colors.text },
+  modalActions: { flexDirection: 'row', gap: 10, marginTop: 4 },
+  modalCancelBtn: { flex: 1, minHeight: 42, borderRadius: 10, backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border, alignItems: 'center', justifyContent: 'center' },
+  modalCancelText: { fontSize: 13, fontWeight: '700', color: THEME.colors.textSecondary },
+  modalSaveBtn: { flex: 1.4, minHeight: 42, borderRadius: 10, backgroundColor: THEME.colors.primary, alignItems: 'center', justifyContent: 'center' },
+  modalSaveText: { fontSize: 13, fontWeight: '800', color: '#FFFFFF' },
 });
