@@ -110,6 +110,14 @@ export const DocumentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
   const [filter, setFilter] = useState<'all' | 'verified' | 'pending' | 'expiring' | 'missing'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [showRoleHint, setShowRoleHint] = useState(false);
+  const [verifyTarget, setVerifyTarget] = useState<{
+    id: string;
+    title: string;
+    orderNo: string;
+    docObj?: Omit<DocumentItem, 'status'> & { status: string };
+  } | null>(null);
+  const [verifyChecks, setVerifyChecks] = useState<[boolean, boolean, boolean]>([true, true, true]);
+  const [verifyNote, setVerifyNote] = useState('');
 
   // -1 = All Orders in list; matrix & upload always bind to a concrete order index (>= 0)
   const [selectedOrderIdx, setSelectedOrderIdx] = useState<number>(-1);
@@ -420,7 +428,18 @@ export const DocumentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
     }
   };
 
-  const handleVerify = async (docId: string, title: string) => {
+  const openVerifyModal = (
+    docId: string,
+    title: string,
+    orderNo: string,
+    docObj?: Omit<DocumentItem, 'status'> & { status: string }
+  ) => {
+    setVerifyChecks([false, false, false]);
+    setVerifyNote('');
+    setVerifyTarget({ id: docId, title, orderNo, docObj });
+  };
+
+  const handleVerify = async (docId: string, title: string, note?: string) => {
     setBusyDocId(docId);
     try {
       const numId = Number(docId);
@@ -428,11 +447,14 @@ export const DocumentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
         await tradeApi.verifyDocument(numId);
       }
       setLocalStatusOverride((prev) => ({ ...prev, [docId]: 'verified' }));
-      await loadBackendDocMeta();
+      setVerifyTarget(null);
+      await Promise.all([refreshLiveData(), loadBackendDocMeta()]);
       feedback.toast(
         'success',
-        isZh ? '报关单证核验通过' : 'Документ подтверждён',
-        isZh ? `已通过 R4 报关验真：${title}` : `Верифицирован R4: ${title}`
+        isZh ? 'R4 报关单证核验通过' : 'Документ подтверждён (R4)',
+        note?.trim()
+          ? `${title} · ${note.trim()}`
+          : isZh ? `已签核放行依据：${title}` : `Верифицирован R4: ${title}`
       );
     } catch (err: any) {
       const msg = err?.response?.data?.detail || (isZh ? '核验失败，请确认当前为 R4 报关代理账号' : 'Ошибка проверки');
@@ -450,7 +472,7 @@ export const DocumentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
         await tradeApi.rejectDocument(numId);
       }
       setLocalStatusOverride((prev) => ({ ...prev, [docId]: 'rejected' }));
-      await loadBackendDocMeta();
+      await Promise.all([refreshLiveData(), loadBackendDocMeta()]);
       feedback.toast(
         'warning',
         isZh ? '已退回责任方重传' : 'Документ отклонён',
@@ -799,9 +821,9 @@ export const DocumentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
                           .join(' · ')}
                       </Text>
                     )}
-                    <View style={styles.rowBetween}>
-                      <Text style={styles.ownerText}>{isZh ? `责任方：${d.ownerZh}` : `Ответств.: ${d.ownerRu}`}</Text>
-                      <View style={{ flexDirection: 'row', gap: 6 }}>
+                    <Text style={styles.ownerText}>{isZh ? `责任方：${d.ownerZh}` : `Ответств.: ${d.ownerRu}`}</Text>
+                    <View style={styles.cardActionRow}>
+                      <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end', flex: 1 }}>
                         {isBusy ? (
                           <ActivityIndicator size="small" color={THEME.colors.primary} />
                         ) : (
@@ -810,7 +832,7 @@ export const DocumentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
                               <>
                                 <Pressable
                                   style={[styles.smallBtn, { backgroundColor: THEME.colors.successBg }]}
-                                  onPress={() => handleVerify(d.id, isZh ? d.titleZh : d.titleRu)}
+                                  onPress={() => openVerifyModal(d.id, isZh ? d.titleZh : d.titleRu, d.orderNo, d)}
                                 >
                                   <Text style={[styles.smallBtnText, { color: THEME.colors.success }]}>
                                     {isZh ? '✓ 核验通过' : '✓ Подтв.'}
@@ -1051,7 +1073,7 @@ export const DocumentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
                         <>
                           <Pressable
                             style={[styles.smallBtn, { backgroundColor: THEME.colors.successBg }]}
-                            onPress={() => handleVerify(docIdStr, isZh ? item.name_cn : item.name_ru)}
+                            onPress={() => openVerifyModal(docIdStr, isZh ? item.name_cn : item.name_ru, ordNo, matchedDoc)}
                           >
                             <Text style={[styles.smallBtnText, { color: THEME.colors.success }]}>
                               {isZh ? '通过' : 'Ок'}
@@ -1340,6 +1362,129 @@ export const DocumentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
           </View>
         </View>
       </Modal>
+
+      {/* R4 Customs Document Verification Checklist Modal */}
+      <Modal
+        visible={Boolean(verifyTarget)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setVerifyTarget(null)}
+      >
+        <View style={styles.verifyBackdrop}>
+          {verifyTarget && (() => {
+            const checklistLabels = isZh
+              ? [
+                  '公章、签名及电子签章清晰完整，无涂改痕迹',
+                  '品名、HS 编码、金额与件数和外贸合同/订单一致',
+                  '单证在有效期内，符合中俄边境口岸清关申报要求',
+                ]
+              : [
+                  'Печать и подписи чёткие, следов исправлений нет',
+                  'Наименование, ТН ВЭД, сумма и кол-во совпадают с контрактом',
+                  'Документ действителен и соответствует требованиям таможни',
+                ];
+            const allChecked = verifyChecks[0] && verifyChecks[1] && verifyChecks[2];
+            const isSubmitting = busyDocId === verifyTarget.id;
+            return (
+              <View style={styles.verifyCard}>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.verifyTitle}>
+                    🛡 {isZh ? 'R4 报关单证核验确认' : 'Проверка документа (R4)'}
+                  </Text>
+                  <Pressable onPress={() => setVerifyTarget(null)}>
+                    <Text style={styles.clearXText}>✕</Text>
+                  </Pressable>
+                </View>
+
+                <View style={styles.verifyDocInfo}>
+                  <Text style={styles.verifyDocName}>
+                    {verifyTarget.title} · {verifyTarget.orderNo}
+                  </Text>
+                  {verifyTarget.docObj && (
+                    <Pressable
+                      onPress={() => {
+                        const targetDoc = verifyTarget.docObj!;
+                        setVerifyTarget(null);
+                        handlePreview(targetDoc);
+                      }}
+                    >
+                      <Text style={styles.verifyPreviewLink}>
+                        {isZh ? '👁 先预览单证原件 →' : '👁 Открыть оригинал →'}
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+
+                <View style={styles.rowBetween}>
+                  <Text style={styles.verifySectionLabel}>
+                    {isZh ? '必核验项（请逐项确认）*' : 'Обязательные пункты проверки *'}
+                  </Text>
+                  <Pressable
+                    onPress={() =>
+                      setVerifyChecks(allChecked ? [false, false, false] : [true, true, true])
+                    }
+                  >
+                    <Text style={styles.verifySelectAll}>
+                      {allChecked ? (isZh ? '取消全选' : 'Снять все') : (isZh ? '全部核对无误' : 'Отметить все')}
+                    </Text>
+                  </Pressable>
+                </View>
+
+                <View style={{ gap: 7 }}>
+                  {checklistLabels.map((lbl, idx) => {
+                    const checked = verifyChecks[idx];
+                    return (
+                      <Pressable
+                        key={idx}
+                        style={[styles.checkItemRow, checked && styles.checkItemRowOn]}
+                        onPress={() => {
+                          setVerifyChecks((prev) => {
+                            const next: [boolean, boolean, boolean] = [...prev] as [boolean, boolean, boolean];
+                            next[idx] = !next[idx];
+                            return next;
+                          });
+                        }}
+                      >
+                        <View style={[styles.checkSquare, checked && styles.checkSquareOn]}>
+                          {checked && <Text style={styles.checkMark}>✓</Text>}
+                        </View>
+                        <Text style={styles.checkItemText}>{lbl}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <TextInput
+                  style={styles.verifyNoteInput}
+                  value={verifyNote}
+                  onChangeText={setVerifyNote}
+                  placeholder={isZh ? '选填报关核验备注（如报关预审编号/查验意见）…' : 'Комментарий брокера (необяз.)…'}
+                  placeholderTextColor={THEME.colors.textSecondary}
+                />
+
+                <View style={styles.verifyActions}>
+                  <Pressable style={styles.verifyCancelBtn} onPress={() => setVerifyTarget(null)}>
+                    <Text style={styles.verifyCancelText}>{isZh ? '取消' : 'Отмена'}</Text>
+                  </Pressable>
+                  <Pressable
+                    style={[styles.verifyConfirmBtn, (!allChecked || isSubmitting) && { opacity: 0.45 }]}
+                    disabled={!allChecked || isSubmitting}
+                    onPress={() => handleVerify(verifyTarget.id, verifyTarget.title, verifyNote)}
+                  >
+                    {isSubmitting ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Text style={styles.verifyConfirmText}>
+                        {isZh ? '✓ 确认核验通过（R4 签核）' : '✓ Подтвердить (R4)'}
+                      </Text>
+                    )}
+                  </Pressable>
+                </View>
+              </View>
+            );
+          })()}
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 };
@@ -1372,6 +1517,27 @@ const styles = StyleSheet.create({
   orderChipText: { fontSize: 12, fontWeight: '600', color: THEME.colors.textSecondary },
   progressCard: { backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 12, padding: 12, gap: 8 },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  cardActionRow: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', marginTop: 4, paddingTop: 6, borderTopWidth: 1, borderTopColor: THEME.colors.border },
+  verifyBackdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.48)', justifyContent: 'center', padding: 18 },
+  verifyCard: { backgroundColor: THEME.colors.surface, borderRadius: 16, padding: 16, gap: 10, borderWidth: 1, borderColor: THEME.colors.border },
+  verifyTitle: { fontSize: 15, fontWeight: '800', color: THEME.colors.text },
+  verifyDocInfo: { backgroundColor: THEME.colors.highlightBg, borderRadius: 10, padding: 10, gap: 4, borderWidth: 1, borderColor: THEME.colors.highlightBorder },
+  verifyDocName: { fontSize: 13, fontWeight: '800', color: THEME.colors.text },
+  verifyPreviewLink: { fontSize: 12, fontWeight: '700', color: THEME.colors.primary },
+  verifySectionLabel: { fontSize: 12, fontWeight: '700', color: THEME.colors.text },
+  verifySelectAll: { fontSize: 12, fontWeight: '700', color: THEME.colors.primary },
+  checkItemRow: { flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 10, padding: 10 },
+  checkItemRowOn: { backgroundColor: THEME.colors.successBg, borderColor: '#BBF7D0' },
+  checkSquare: { width: 20, height: 20, borderRadius: 5, borderWidth: 1.5, borderColor: THEME.colors.textSecondary, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF' },
+  checkSquareOn: { backgroundColor: THEME.colors.success, borderColor: THEME.colors.success },
+  checkMark: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  checkItemText: { flex: 1, fontSize: 12, fontWeight: '600', color: THEME.colors.text, lineHeight: 17 },
+  verifyNoteInput: { backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 10, paddingHorizontal: 11, minHeight: 40, fontSize: 12.5, color: THEME.colors.text },
+  verifyActions: { flexDirection: 'row', gap: 10, marginTop: 2 },
+  verifyCancelBtn: { flex: 1, minHeight: 42, borderRadius: 10, backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border, alignItems: 'center', justifyContent: 'center' },
+  verifyCancelText: { fontSize: 13, fontWeight: '700', color: THEME.colors.textSecondary },
+  verifyConfirmBtn: { flex: 1.6, minHeight: 42, borderRadius: 10, backgroundColor: THEME.colors.success, alignItems: 'center', justifyContent: 'center' },
+  verifyConfirmText: { fontSize: 13, fontWeight: '800', color: '#FFFFFF' },
   progressTitle: { fontSize: 13, fontWeight: '800', color: THEME.colors.text, flex: 1 },
   progressPct: { fontSize: 12.5, fontWeight: '800', color: THEME.colors.warning },
   track: { height: 7, borderRadius: 4, backgroundColor: THEME.colors.border, overflow: 'hidden' },
