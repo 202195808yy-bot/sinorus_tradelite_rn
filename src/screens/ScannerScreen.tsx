@@ -49,7 +49,7 @@ const OFFLINE_LABEL_DICT = [
 ];
 
 export const ScannerScreen: React.FC = () => {
-  const { lang, role, orders, apiOnline, addSyncOp, syncNow } = useApp();
+  const { lang, role, orders, apiOnline, addSyncOp, syncNowWithServer } = useApp();
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
   const isZh = lang === 'zh';
@@ -259,7 +259,7 @@ export const ScannerScreen: React.FC = () => {
             ) : (
               <View style={styles.cameraWrap}>
                 <CameraView
-                  style={styles.cameraView}
+                  style={StyleSheet.absoluteFill}
                   facing="back"
                   enableTorch={torchOn}
                   barcodeScannerSettings={{
@@ -432,7 +432,7 @@ export const ScannerScreen: React.FC = () => {
                 style={[styles.primaryBtn, { flex: 1, marginTop: 2 }]}
                 onPress={async () => {
                   if (apiOnline) {
-                    await syncNow();
+                    await syncNowWithServer();
                     feedback.toast(
                       'success',
                       isZh ? '批量箱码同步已触发' : 'Синхронизация запущена',
@@ -546,7 +546,6 @@ const styles = StyleSheet.create({
   },
   permBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
   cameraWrap: { height: 230, backgroundColor: '#000', position: 'relative', justifyContent: 'center', alignItems: 'center' },
-  cameraView: { ...StyleSheet.absoluteFillObject },
   overlayTop: {
     position: 'absolute',
     top: 10,
