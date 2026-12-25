@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,7 @@ import {
   StyleSheet,
   KeyboardAvoidingView,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { feedback } from '../components/FeedbackHost';
@@ -15,20 +16,46 @@ import { HeaderBar } from '../components/HeaderBar';
 import { AccessDeniedCard } from '../components/AccessDeniedCard';
 import { useApp } from '../context/AppContext';
 import { TRANSPORT_META } from '../data/mockData';
+import { localizeApiMessage } from '../i18n/translations';
+import { tradeApi } from '../services/tradeApi';
 import { THEME } from '../theme/theme';
 import { TransportMode } from '../types/models';
 import { RBAC } from '../utils/rbac';
 
-export const ShipmentDispatchScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang, role, addSyncOp } = useApp();
+export const ShipmentDispatchScreen: React.FC<{ navigation: any; route?: any }> = ({ navigation, route }) => {
+  const { lang, role, orders, shipments, apiOnline, addSyncOp, refreshLiveData } = useApp();
   const isZh = lang === 'zh';
+  const initialOrderNo = route?.params?.orderNo || orders[0]?.number || 'ORD-2026-0010';
+  const [selectedOrderNo, setSelectedOrderNo] = useState<string>(initialOrderNo);
   const [mode, setMode] = useState<TransportMode>('rail');
-  const [qty, setQty] = useState('1250');
+  const [qty, setQty] = useState('500');
   const [vehicleNo, setVehicleNo] = useState('MSCU-482910-7 (40HQ)');
   const [docRef, setDocRef] = useState('SMGS-2026-1118-8841');
   const [freightCost, setFreightCost] = useState('12800');
   const [payer, setPayer] = useState<'supplier' | 'buyer'>('supplier');
   const [createInvoice, setCreateInvoice] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (route?.params?.orderNo) {
+      setSelectedOrderNo(route.params.orderNo);
+    }
+  }, [route?.params?.orderNo]);
+
+  const selectedOrder = useMemo(
+    () => orders.find((o) => o.number === selectedOrderNo) || orders[0],
+    [orders, selectedOrderNo]
+  );
+
+  const existingOrderShipments = useMemo(
+    () => shipments.filter((s) => s.orderNo === (selectedOrder?.number || selectedOrderNo)),
+    [shipments, selectedOrder?.number, selectedOrderNo]
+  );
+
+  const alreadyShippedQty = useMemo(
+    () => existingOrderShipments.reduce((acc, s) => acc + (s.qty || 0), 0),
+    [existingOrderShipments]
+  );
 
   if (!RBAC.canDispatchShipment(role)) {
     return (
@@ -47,43 +74,86 @@ export const ShipmentDispatchScreen: React.FC<{ navigation: any }> = ({ navigati
 
   const meta = TRANSPORT_META[mode];
   const qtyNum = parseFloat(qty) || 0;
-  const isOver = qtyNum > 1250;
+  const orderLabel = selectedOrder?.number || selectedOrderNo;
 
   const selectMode = (m: TransportMode) => {
     setMode(m);
     if (m === 'rail') {
       setVehicleNo('MSCU-482910-7 (40HQ)');
-      setDocRef('SMGS-2026-1118-8841');
+      setDocRef(`SMGS-2026-${Math.floor(1000 + Math.random() * 8999)}`);
     } else if (m === 'truck') {
       setVehicleNo('A742KH33');
-      setDocRef('CMR-2026-1118-0917');
+      setDocRef(`CMR-2026-${Math.floor(1000 + Math.random() * 8999)}`);
     } else if (m === 'sea') {
       setVehicleNo('COSCO FAR EAST / V.2611');
-      setDocRef('BL-DLCVVO-2026-4410');
+      setDocRef(`BL-DLCVVO-${Math.floor(1000 + Math.random() * 8999)}`);
     } else {
       setVehicleNo('SU-205 (PEK → SVO)');
-      setDocRef('AWB-555-88291042');
+      setDocRef(`AWB-555-${Math.floor(10000000 + Math.random() * 89999999)}`);
     }
   };
 
-  const handleConfirm = () => {
-    addSyncOp({
-      id: `s-${Date.now()}`,
-      op: 'INSERT · shipments',
-      orderNo: 'TR-2026-0418',
-      time: isZh ? '刚刚' : 'Сейчас',
-      status: 'pending',
-      titleZh: `批次发运 (${meta.icon} ${meta.zh}) · ${docRef}`,
-      titleRu: `Отгрузка (${meta.icon} ${meta.ru}) · ${docRef}`,
-    });
-    feedback.toast(
-      'success',
-      isZh ? '发运已登记' : 'Отгрузка зарегистрирована',
-      isZh
-        ? `${meta.icon} ${meta.zh} · 单据 ${docRef}${createInvoice ? '（已生成运费账单）' : ''}`
-        : `${meta.icon} ${meta.ru} · Накладная ${docRef}`
-    );
-    navigation.navigate('Tracking');
+  const handleConfirm = async () => {
+    if (qtyNum <= 0 || !vehicleNo.trim() || !docRef.trim()) {
+      feedback.toast(
+        'warning',
+        isZh ? '请完善发运信息' : 'Заполните данные отгрузки',
+        isZh ? '发运数量、车/柜号及运输单据号不能为空' : 'Укажите объём, транспорт и номер накладной'
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const orderIdNum = Number(selectedOrder?.id);
+      if (apiOnline && !Number.isNaN(orderIdNum) && orderIdNum > 0) {
+        const created = await tradeApi.createShipment({
+          order: orderIdNum,
+          transport_mode: mode,
+          shipped_qty: String(qtyNum),
+          vehicle_no: vehicleNo.trim(),
+          doc_ref: docRef.trim(),
+          freight_cost: freightCost.trim() || undefined,
+          freight_currency: 'CNY',
+          freight_payer: payer,
+          create_freight_invoice: createInvoice,
+        });
+        await refreshLiveData();
+        feedback.toast(
+          'success',
+          isZh ? '发运批次已写入后端' : 'Отгрузка сохранена на сервере',
+          isZh
+            ? `${orderLabel} · ${meta.icon} ${meta.zh} · ${docRef.trim()}`
+            : `${orderLabel} · ${meta.icon} ${meta.ru} · ${docRef.trim()}`
+        );
+        navigation.navigate('Tracking', {
+          orderNo: orderLabel,
+          shipmentId: created?.id ? String(created.id) : undefined,
+        });
+        return;
+      }
+
+      addSyncOp({
+        id: `s-${Date.now()}`,
+        op: 'INSERT · shipments',
+        orderNo: orderLabel,
+        time: isZh ? '刚刚' : 'Сейчас',
+        status: 'pending',
+        titleZh: `批次发运 (${meta.icon} ${meta.zh}) · ${docRef.trim()}`,
+        titleRu: `Отгрузка (${meta.icon} ${meta.ru}) · ${docRef.trim()}`,
+      });
+      feedback.toast(
+        'info',
+        isZh ? '离线模式下已暂存发运队列' : 'Отгрузка добавлена в офлайн-очередь',
+        `${orderLabel} · ${docRef.trim()}`
+      );
+      navigation.navigate('Tracking', { orderNo: orderLabel });
+    } catch (err: any) {
+      const detail = err?.response?.data?.detail || (isZh ? '提交发运失败，请检查订单状态与权限' : 'Ошибка сохранения отгрузки');
+      feedback.toast('error', isZh ? '发运登记失败' : 'Ошибка отгрузки', localizeApiMessage(String(detail), lang));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -99,15 +169,36 @@ export const ShipmentDispatchScreen: React.FC<{ navigation: any }> = ({ navigati
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
         >
-        <View style={[styles.ledgerBox, isOver && styles.ledgerOver]}>
-          <Text style={[styles.ledgerText, isOver && { color: THEME.colors.error }]}>
-            {isOver
-              ? isZh
-                ? '⚠ 超发预警：本次填写超过剩余待发数量 1 250 件，请核对！'
-                : '⚠ Переотгрузка: превышает остаток 1 250 шт.!'
-              : isZh
-              ? '📊 发运台账：已发 1 250 / 2 500 件 · 剩余待发 1 250 件（防超发校验）'
-              : '📊 Учёт: отгружено 1 250 / 2 500 шт. · Остаток 1 250 шт.'}
+        {/* Target Order Selector */}
+        {orders.length > 0 && (
+          <View style={{ gap: 6 }}>
+            <Text style={styles.sectionTitle}>
+              {isZh ? '0. 选择发运所属订单 *' : '0. Выберите заказ для отгрузки *'}
+            </Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.orderChipRow}>
+              {orders.slice(0, 8).map((o) => {
+                const act = orderLabel === o.number;
+                return (
+                  <Pressable
+                    key={o.id}
+                    style={[styles.orderChip, act && styles.orderChipActive]}
+                    onPress={() => setSelectedOrderNo(o.number)}
+                  >
+                    <Text style={[styles.orderChipText, act && { color: THEME.colors.primary, fontWeight: '800' }]}>
+                      {o.number}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
+
+        <View style={styles.ledgerBox}>
+          <Text style={styles.ledgerText}>
+            {isZh
+              ? `📊 ${orderLabel} 发运台账：已有 ${existingOrderShipments.length} 批（累计已发 ${alreadyShippedQty}）· 本次新增第 ${existingOrderShipments.length + 1} 批`
+              : `📊 Учёт ${orderLabel}: партий — ${existingOrderShipments.length} (отгружено ${alreadyShippedQty}) · Новая партия #${existingOrderShipments.length + 1}`}
           </Text>
         </View>
 
@@ -168,10 +259,14 @@ export const ShipmentDispatchScreen: React.FC<{ navigation: any }> = ({ navigati
           </Pressable>
         </View>
 
-        <Pressable style={styles.primaryBtn} onPress={handleConfirm}>
-          <Text style={styles.primaryBtnText}>
-            {isZh ? '确认批次发运并开启轨迹跟踪 →' : 'Подтвердить отгрузку и открыть трекинг →'}
-          </Text>
+        <Pressable style={[styles.primaryBtn, submitting && { opacity: 0.65 }]} onPress={handleConfirm} disabled={submitting}>
+          {submitting ? (
+            <ActivityIndicator size="small" color="#FFFFFF" />
+          ) : (
+            <Text style={styles.primaryBtnText}>
+              {isZh ? `确认登记 ${orderLabel} 发运并追踪 →` : `Подтвердить отгрузку ${orderLabel} →`}
+            </Text>
+          )}
         </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -182,6 +277,17 @@ export const ShipmentDispatchScreen: React.FC<{ navigation: any }> = ({ navigati
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: THEME.colors.background },
   body: { padding: 16, gap: 12, paddingBottom: 140 },
+  orderChipRow: { gap: 8 },
+  orderChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 9,
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  orderChipActive: { backgroundColor: THEME.colors.highlightBg, borderColor: THEME.colors.primary },
+  orderChipText: { fontSize: 12, fontWeight: '600', color: THEME.colors.textSecondary },
   ledgerBox: {
     backgroundColor: THEME.colors.highlightBg,
     borderWidth: 1,

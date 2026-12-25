@@ -406,8 +406,22 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
           carrierRu: s.carrier_name_ru || 'ООО «ЕвразияТрансЛогистик»',
           freightCny: Number(s.freight_cost || 0),
           freightPayer: s.freight_payer === 'buyer' ? 'buyer' : 'supplier',
-          progressPct: s.status === 'delivered' ? 100 : 62,
-          eta: '2026-11-22',
+          progressPct: (() => {
+            const st = String(s.latest_status_code || s.status || '').toUpperCase();
+            if (st === 'DELIVERED') return 100;
+            if (st === 'CUSTOMS_CLEARED') return 82;
+            if (st === 'BORDER_ARRIVED') return 65;
+            if (st === 'IN_TRANSIT') return 45;
+            return 22;
+          })(),
+          eta: (() => {
+            const base = s.departure_at ? new Date(s.departure_at) : new Date();
+            if (Number.isNaN(base.getTime())) return '2026-12-30';
+            const daysByMode: Record<string, number> = { air: 4, truck: 12, rail: 18, sea: 28 };
+            const addDays = daysByMode[String(s.transport_mode || 'rail')] ?? 16;
+            base.setDate(base.getDate() + addDays);
+            return base.toISOString().slice(0, 10);
+          })(),
         }))
       : null;
 

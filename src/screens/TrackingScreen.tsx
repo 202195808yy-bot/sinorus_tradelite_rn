@@ -37,7 +37,7 @@ const STATUS_LABELS: Record<string, { zh: string; ru: string }> = {
   DELIVERED: { zh: '目的仓已签收', ru: 'Доставлено на склад' },
 };
 
-export const TrackingScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
+export const TrackingScreen: React.FC<{ navigation: any; route?: any }> = ({ navigation, route }) => {
   const { lang, role, shipments, apiOnline, isSyncing, refreshLiveData } = useApp();
   const isZh = lang === 'zh';
 
@@ -45,7 +45,12 @@ export const TrackingScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
   const canReportIncident = RBAC.canReportIncident(role);
   const canUpdateMilestones = role === 'R3_LOGISTICS' || role === 'R4_CUSTOMS' || role === 'R6_ADMIN';
 
-  const [batchId, setBatchId] = useState(shipments[0]?.id || MOCK_SHIPMENTS[0].id);
+  const [batchId, setBatchId] = useState(
+    route?.params?.shipmentId ||
+      shipments.find((s) => route?.params?.orderNo && s.orderNo === route.params.orderNo)?.id ||
+      shipments[0]?.id ||
+      MOCK_SHIPMENTS[0].id
+  );
   const [liveEventsByShipment, setLiveEventsByShipment] = useState<Record<string, LiveTrackEvent[]>>({});
   const [loadingEvents, setLoadingEvents] = useState(false);
 
@@ -61,6 +66,22 @@ export const TrackingScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
 
   const shp = shipments.find((s) => s.id === batchId) || shipments[0] || MOCK_SHIPMENTS[0];
   const tm = TRANSPORT_META[shp.mode];
+
+  useEffect(() => {
+    if (route?.params?.shipmentId) {
+      setBatchId(String(route.params.shipmentId));
+    } else if (route?.params?.orderNo) {
+      const matched = shipments.find((s) => s.orderNo === route.params.orderNo);
+      if (matched) setBatchId(matched.id);
+    }
+  }, [route?.params?.shipmentId, route?.params?.orderNo, shipments]);
+
+  const localizeTrackLoc = (loc: string) => {
+    if (!isZh) return loc;
+    return loc
+      .replace(/^Отгрузка партии\s*/i, '批次发运 ')
+      .replace(/шт\.?/gi, '件');
+  };
 
   useEffect(() => {
     setTrackInput(shp.docRef || '');
@@ -305,7 +326,7 @@ export const TrackingScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
                   ]}
                 />
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.evTitle}>{titleStr} · {ev.location}</Text>
+                  <Text style={styles.evTitle}>{titleStr} · {localizeTrackLoc(ev.location)}</Text>
                   <Text style={styles.evTime}>{ev.time}</Text>
                 </View>
               </View>
