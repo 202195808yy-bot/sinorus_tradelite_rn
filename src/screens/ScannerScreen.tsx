@@ -747,7 +747,9 @@ export const ScannerScreen: React.FC = () => {
               {orderBoundItems.map((item, idx) => (
                 <View key={item.id} style={styles.boundRow}>
                   <View style={styles.boundIdx}>
-                    <Text style={styles.boundIdxText}>#{orderBoundItems.length - idx}</Text>
+                    <Text style={styles.boundIdxText}>
+                      {String(orderBoundItems.length - idx).padStart(2, '0')}
+                    </Text>
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.boundCode} numberOfLines={2}>
@@ -1043,10 +1045,12 @@ const styles = StyleSheet.create({
     borderColor: THEME.colors.border,
   },
   boundIdx: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     backgroundColor: THEME.colors.highlightBg,
+    borderWidth: 1,
+    borderColor: THEME.colors.highlightBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
