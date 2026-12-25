@@ -240,12 +240,81 @@ export const CatalogPickerScreen: React.FC<{ navigation: any }> = ({ navigation 
         {/* SKU List */}
         {filteredSkus.length === 0 ? (
           <View style={styles.emptyCard}>
-            <Text style={styles.emptyText}>
-              {isZh ? '未找到匹配商品，请调整关键词或切换类目' : 'Товары не найдены. Измените запрос или категорию.'}
+            <Text style={styles.emptyIcon}>📦</Text>
+            <Text style={styles.emptyTitle}>
+              {query.trim()
+                ? isZh
+                  ? `目录库暂无「${query.trim()}」`
+                  : `«${query.trim()}» нет в каталоге`
+                : isZh
+                  ? '当前筛选条件下暂无标准商品'
+                  : 'Нет товаров по выбранным фильтрам'}
             </Text>
+            <Text style={styles.emptyText}>
+              {canCreateRfq
+                ? isZh
+                  ? '中俄跨境支持非标品与 OEM 定制采购，可直接填写品名与规格发起自定义询价，推送给平台供应商报价。'
+                  : 'Поддерживается нестандартный и OEM-закуп: создайте свой запрос RFQ — поставщики рассчитают цену.'
+                : canSubmitOffer
+                  ? isZh
+                    ? '若目录暂未收录该产品，可前往待报价池直接响应买方发布的非标自定义询价。'
+                    : 'Если позиции нет в каталоге, перейдите к активным RFQ покупателей для подачи КП.'
+                  : isZh
+                    ? '请调整搜索关键词或重置类目筛选。'
+                    : 'Измените запрос или сбросьте фильтры категорий.'}
+            </Text>
+            <View style={styles.emptyActions}>
+              {canCreateRfq && (
+                <Pressable
+                  style={styles.emptyPrimaryBtn}
+                  onPress={() =>
+                    navigation.navigate('CreateRFQ', {
+                      customMode: true,
+                      initialTitle: query.trim(),
+                      initialCategory: parentCat !== 'ALL' ? parentCat : 'CUSTOM',
+                    })
+                  }
+                >
+                  <Text style={styles.emptyPrimaryBtnText}>
+                    {query.trim()
+                      ? isZh
+                        ? `✏️ 以「${query.trim()}」发起自定义询价 →`
+                        : `✏️ Создать свой RFQ: «${query.trim()}» →`
+                      : isZh
+                        ? '✏️ 发起目录外自定义询价 →'
+                        : '✏️ Создать нестандартный RFQ →'}
+                  </Text>
+                </Pressable>
+              )}
+              {!canCreateRfq && canSubmitOffer && (
+                <Pressable
+                  style={styles.emptyPrimaryBtn}
+                  onPress={() => navigation.navigate('SupplierQuote')}
+                >
+                  <Text style={styles.emptyPrimaryBtnText}>
+                    {isZh ? '去待报价池响应买方询价 →' : 'Перейти к запросам RFQ →'}
+                  </Text>
+                </Pressable>
+              )}
+              {(query.trim().length > 0 || parentCat !== 'ALL' || subCat !== 'ALL') && (
+                <Pressable
+                  style={styles.emptyResetBtn}
+                  onPress={() => {
+                    setQuery('');
+                    setParentCat('ALL');
+                    setSubCat('ALL');
+                  }}
+                >
+                  <Text style={styles.emptyResetBtnText}>
+                    {isZh ? '重置搜索与类目筛选' : 'Сбросить фильтры'}
+                  </Text>
+                </Pressable>
+              )}
+            </View>
           </View>
         ) : (
-          filteredSkus.map((sku) => {
+          <>
+            {filteredSkus.map((sku) => {
             const isSelected = selectedSku.id === sku.id;
             const tm = TRANSPORT_META[sku.recommendedMode];
             const rubPrice = Math.round(sku.refPriceCny * fxRates.cnyToRub);
@@ -312,7 +381,33 @@ export const CatalogPickerScreen: React.FC<{ navigation: any }> = ({ navigation 
                 </Text>
               </Pressable>
             );
-          })
+          })}
+
+            {canCreateRfq && (
+              <Pressable
+                style={styles.customBanner}
+                onPress={() =>
+                  navigation.navigate('CreateRFQ', {
+                    customMode: true,
+                    initialTitle: query.trim(),
+                    initialCategory: parentCat !== 'ALL' ? parentCat : 'CUSTOM',
+                  })
+                }
+              >
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={styles.customBannerTitle}>
+                    {isZh ? '没找到想要的商品或规格？' : 'Не нашли нужный товар или параметры?'}
+                  </Text>
+                  <Text style={styles.customBannerSub}>
+                    {isZh
+                      ? '支持目录外非标品 / OEM 定制，自由填写品名、单位与 HS 编码发起询价'
+                      : 'Создайте нестандартный RFQ: укажите название, единицу и ТН ВЭД'}
+                  </Text>
+                </View>
+                <Text style={styles.customBannerAction}>{isZh ? '自定义询价 →' : 'Свой RFQ →'}</Text>
+              </Pressable>
+            )}
+          </>
         )}
       </ScrollView>
 
@@ -329,9 +424,23 @@ export const CatalogPickerScreen: React.FC<{ navigation: any }> = ({ navigation 
           </Text>
         </View>
         {canCreateRfq ? (
-          <Pressable style={styles.primaryBtn} onPress={() => navigation.navigate('CreateRFQ')}>
-            <Text style={styles.primaryBtnText}>{isZh ? '发起询价 →' : 'Создать RFQ →'}</Text>
-          </Pressable>
+          <View style={styles.bottomActions}>
+            <Pressable
+              style={styles.secondaryBtn}
+              onPress={() =>
+                navigation.navigate('CreateRFQ', {
+                  customMode: true,
+                  initialTitle: query.trim(),
+                  initialCategory: parentCat !== 'ALL' ? parentCat : 'CUSTOM',
+                })
+              }
+            >
+              <Text style={styles.secondaryBtnText}>{isZh ? '+ 自定义' : '+ Свой'}</Text>
+            </Pressable>
+            <Pressable style={styles.primaryBtn} onPress={() => navigation.navigate('CreateRFQ', { customMode: false })}>
+              <Text style={styles.primaryBtnText}>{isZh ? '发起询价 →' : 'Создать RFQ →'}</Text>
+            </Pressable>
+          </View>
         ) : canSubmitOffer ? (
           <Pressable style={styles.primaryBtn} onPress={() => navigation.navigate('SupplierQuote')}>
             <Text style={styles.primaryBtnText}>{isZh ? '去提交报价 →' : 'Подать оффер →'}</Text>
@@ -420,11 +529,49 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.surface,
     borderWidth: 1,
     borderColor: THEME.colors.border,
-    borderRadius: 13,
+    borderRadius: 14,
     padding: 20,
     alignItems: 'center',
+    gap: 8,
   },
-  emptyText: { fontSize: 13, color: THEME.colors.textSecondary, textAlign: 'center' },
+  emptyIcon: { fontSize: 28 },
+  emptyTitle: { fontSize: 15, fontWeight: '800', color: THEME.colors.text, textAlign: 'center' },
+  emptyText: { fontSize: 12.5, color: THEME.colors.textSecondary, textAlign: 'center', lineHeight: 18 },
+  emptyActions: { width: '100%', gap: 8, marginTop: 6 },
+  emptyPrimaryBtn: {
+    minHeight: 44,
+    borderRadius: 11,
+    backgroundColor: THEME.colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  emptyPrimaryBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  emptyResetBtn: {
+    minHeight: 38,
+    borderRadius: 10,
+    backgroundColor: THEME.colors.background,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyResetBtnText: { color: THEME.colors.textSecondary, fontSize: 12.5, fontWeight: '700' },
+  customBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: THEME.colors.highlightBg,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: THEME.colors.primary,
+    borderRadius: 13,
+    padding: 13,
+    marginTop: 4,
+  },
+  customBannerTitle: { fontSize: 13, fontWeight: '800', color: THEME.colors.text },
+  customBannerSub: { fontSize: 11, color: THEME.colors.textSecondary, lineHeight: 16 },
+  customBannerAction: { fontSize: 12, fontWeight: '800', color: THEME.colors.primary },
   card: {
     backgroundColor: THEME.colors.surface,
     borderWidth: 1,
@@ -468,13 +615,25 @@ const styles = StyleSheet.create({
   },
   selectedLabel: { fontSize: 10.5, fontWeight: '700', color: THEME.colors.textSecondary },
   selectedTitle: { fontSize: 13.5, fontWeight: '800', color: THEME.colors.text, marginTop: 1 },
+  bottomActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  secondaryBtn: {
+    minHeight: 44,
+    borderRadius: 12,
+    backgroundColor: THEME.colors.highlightBg,
+    borderWidth: 1,
+    borderColor: THEME.colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  secondaryBtnText: { color: THEME.colors.primary, fontSize: 12.5, fontWeight: '800' },
   primaryBtn: {
     minHeight: 44,
     borderRadius: 12,
     backgroundColor: THEME.colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 18,
+    paddingHorizontal: 16,
   },
   primaryBtnText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '800' },
 });

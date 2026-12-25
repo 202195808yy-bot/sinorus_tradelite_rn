@@ -46,24 +46,90 @@ const INCOTERMS_META: Record<
   },
 };
 
-export const CreateRFQScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
+const CUSTOM_CATEGORIES = [
+  { code: 'TEXTILE', zh: '纺织服装', ru: 'Текстиль' },
+  { code: 'MACHINERY', zh: '机电设备', ru: 'Оборуд.' },
+  { code: 'BUILDING', zh: '建材五金', ru: 'Стройматер.' },
+  { code: 'CHEMICAL', zh: '化工原料', ru: 'Химия' },
+  { code: 'CUSTOM', zh: '其他非标', ru: 'Другое' },
+];
+
+const CUSTOM_UNITS = [
+  { code: 'шт.', zh: '件', ru: 'шт.' },
+  { code: 'ед.', zh: '台/套', ru: 'ед.' },
+  { code: 'кг', zh: 'kg', ru: 'кг' },
+  { code: 'т', zh: '吨', ru: 'т' },
+  { code: 'м', zh: '米', ru: 'м' },
+  { code: 'кор.', zh: '箱', ru: 'кор.' },
+];
+
+export const CreateRFQScreen: React.FC<{ navigation: any; route?: any }> = ({ navigation, route }) => {
   const { lang, role, selectedSku, createRfq, fxRates } = useApp();
   const isZh = lang === 'zh';
-  const [itemName, setItemName] = useState(isZh ? selectedSku.titleZh : selectedSku.titleRu);
-  const [qty, setQty] = useState(String(selectedSku.moq || 500));
+  const routeCustom = Boolean(route?.params?.customMode);
+  const routeInitialTitle = typeof route?.params?.initialTitle === 'string' ? route.params.initialTitle : '';
+  const routeInitialCat = typeof route?.params?.initialCategory === 'string' ? route.params.initialCategory : 'CUSTOM';
+
+  const [isCustom, setIsCustom] = useState<boolean>(routeCustom);
+  const [itemName, setItemName] = useState(
+    routeCustom ? routeInitialTitle : isZh ? selectedSku.titleZh : selectedSku.titleRu
+  );
+  const [customCategory, setCustomCategory] = useState<string>(
+    CUSTOM_CATEGORIES.some((c) => c.code === routeInitialCat) ? routeInitialCat : 'CUSTOM'
+  );
+  const [customUnit, setCustomUnit] = useState<string>('шт.');
+  const [customHsCode, setCustomHsCode] = useState<string>('');
+  const [customSpecs, setCustomSpecs] = useState<string>('');
+  const [qty, setQty] = useState(routeCustom ? '100' : String(selectedSku.moq || 500));
   const [mode, setMode] = useState<TransportMode>(selectedSku.recommendedMode);
   const [incoterms, setIncoterms] = useState<Incoterms>('CIF');
   const [targetPrice, setTargetPrice] = useState(
-    String(Math.round((selectedSku.refPriceCny || 24) * (selectedSku.moq || 500)))
+    routeCustom ? '' : String(Math.round((selectedSku.refPriceCny || 24) * (selectedSku.moq || 500)))
   );
 
   useEffect(() => {
+    if (route?.params?.customMode !== undefined) {
+      const nextCustom = Boolean(route.params.customMode);
+      setIsCustom(nextCustom);
+      if (nextCustom) {
+        if (typeof route.params.initialTitle === 'string') {
+          setItemName(route.params.initialTitle);
+        }
+        if (typeof route.params.initialCategory === 'string') {
+          const matched = CUSTOM_CATEGORIES.some((c) => c.code === route.params.initialCategory);
+          setCustomCategory(matched ? route.params.initialCategory : 'CUSTOM');
+        }
+        setQty('100');
+        setTargetPrice('');
+      }
+    }
+  }, [route?.params?.customMode, route?.params?.initialTitle, route?.params?.initialCategory]);
+
+  useEffect(() => {
+    if (isCustom) return;
     setItemName(isZh ? selectedSku.titleZh : selectedSku.titleRu);
     setMode(selectedSku.recommendedMode);
     const nextQty = selectedSku.moq || 500;
     setQty(String(nextQty));
     setTargetPrice(String(Math.round((selectedSku.refPriceCny || 24) * nextQty)));
-  }, [selectedSku.id, isZh]);
+  }, [selectedSku.id, isZh, isCustom]);
+
+  const switchMode = (nextCustom: boolean) => {
+    setIsCustom(nextCustom);
+    if (nextCustom) {
+      if (itemName === selectedSku.titleZh || itemName === selectedSku.titleRu) {
+        setItemName('');
+      }
+      setQty('100');
+      setTargetPrice('');
+    } else {
+      setItemName(isZh ? selectedSku.titleZh : selectedSku.titleRu);
+      setMode(selectedSku.recommendedMode);
+      const nextQty = selectedSku.moq || 500;
+      setQty(String(nextQty));
+      setTargetPrice(String(Math.round((selectedSku.refPriceCny || 24) * nextQty)));
+    }
+  };
 
   if (!RBAC.canCreateRfq(role)) {
     return (
@@ -81,34 +147,121 @@ export const CreateRFQScreen: React.FC<{ navigation: any }> = ({ navigation }) =
   }
 
   const numPrice = parseFloat(targetPrice) || 0;
-  const numQty = Math.max(1, parseInt(qty, 10) || selectedSku.moq || 1);
+  const numQty = Math.max(1, parseInt(qty, 10) || (isCustom ? 1 : selectedSku.moq || 1));
   const approxRub = Math.round(numPrice * fxRates.cnyToRub).toLocaleString('ru-RU');
   const termInfo = INCOTERMS_META[incoterms];
+  const activeUnitObj = CUSTOM_UNITS.find((u) => u.code === customUnit) || CUSTOM_UNITS[0];
+  const activeUnitLabel = isCustom
+    ? isZh ? activeUnitObj.zh : activeUnitObj.ru
+    : isZh ? selectedSku.unitZh || 'kg' : selectedSku.unitRu || 'кг';
+  const apiUnitCode = isCustom ? activeUnitObj.code : selectedSku.unitRu || 'шт.';
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
       <HeaderBar title={isZh ? '新建询价单 (RFQ)' : 'Новый запрос (RFQ)'} onBack={() => navigation.goBack()} />
       <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+        {/* Source Mode Switch: Catalog Template vs Custom Non-Standard */}
+        <View style={styles.sourceSwitch}>
+          <Pressable
+            style={[styles.sourceTab, !isCustom && styles.sourceTabActive]}
+            onPress={() => switchMode(false)}
+          >
+            <Text style={[styles.sourceTabText, !isCustom && styles.sourceTabTextActive]}>
+              📦 {isZh ? '标准目录模板' : 'Из каталога'}
+            </Text>
+          </Pressable>
+          <Pressable
+            style={[styles.sourceTab, isCustom && styles.sourceTabActive]}
+            onPress={() => switchMode(true)}
+          >
+            <Text style={[styles.sourceTabText, isCustom && styles.sourceTabTextActive]}>
+              ✏️ {isZh ? '自定义非标品' : 'Свой товар (OEM)'}
+            </Text>
+          </Pressable>
+        </View>
+
         <View style={styles.card}>
           <View style={styles.rowBetween}>
-            <Text style={styles.label}>{isZh ? '货物名称与目录模板 *' : 'Товар и шаблон каталога *'}</Text>
+            <Text style={styles.label}>
+              {isCustom
+                ? isZh ? '自定义采购品名 *' : 'Наименование товара *'
+                : isZh ? '货物名称与目录模板 *' : 'Товар и шаблон каталога *'}
+            </Text>
             <Pressable onPress={() => navigation.navigate('CatalogPicker')}>
-              <Text style={styles.linkText}>{isZh ? '重选目录 →' : 'Каталог →'}</Text>
+              <Text style={styles.linkText}>
+                {isCustom
+                  ? isZh ? '去目录库找相似 →' : 'Открыть каталог →'
+                  : isZh ? '重选目录 →' : 'Каталог →'}
+              </Text>
             </Pressable>
           </View>
-          <TextInput style={styles.input} value={itemName} onChangeText={setItemName} />
+          <TextInput
+            style={styles.input}
+            value={itemName}
+            onChangeText={setItemName}
+            placeholder={
+              isCustom
+                ? isZh ? '例如：定制 304 不锈钢法兰 DN100 / OEM 针织面料' : 'Напр.: Фланец нерж. 304 DN100 (OEM)'
+                : undefined
+            }
+            placeholderTextColor={THEME.colors.textSecondary}
+          />
+
+          {isCustom && (
+            <>
+              <Text style={styles.label}>{isZh ? '所属商品大类 *' : 'Категория товара *'}</Text>
+              <View style={styles.chipWrap}>
+                {CUSTOM_CATEGORIES.map((cat) => {
+                  const act = customCategory === cat.code;
+                  return (
+                    <Pressable
+                      key={cat.code}
+                      style={[styles.smallChip, act && styles.smallChipActive]}
+                      onPress={() => setCustomCategory(cat.code)}
+                    >
+                      <Text style={[styles.smallChipText, act && styles.smallChipTextActive]}>
+                        {isZh ? cat.zh : cat.ru}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <Text style={styles.label}>{isZh ? '计量单位 *' : 'Единица измерения *'}</Text>
+              <View style={styles.chipWrap}>
+                {CUSTOM_UNITS.map((u) => {
+                  const act = customUnit === u.code;
+                  return (
+                    <Pressable
+                      key={u.code}
+                      style={[styles.smallChip, act && styles.smallChipActive]}
+                      onPress={() => setCustomUnit(u.code)}
+                    >
+                      <Text style={[styles.smallChipText, act && styles.smallChipTextActive]}>
+                        {isZh ? u.zh : u.ru}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </>
+          )}
 
           <View style={styles.twoCol}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.label}>{isZh ? `采购数量 (${selectedSku.unitZh || 'kg'}) *` : `Кол-во (${selectedSku.unitRu || 'кг'}) *`}</Text>
+              <Text style={styles.label}>
+                {isZh ? `采购数量 (${activeUnitLabel}) *` : `Кол-во (${activeUnitLabel}) *`}
+              </Text>
               <TextInput
                 style={styles.input}
                 value={qty}
                 onChangeText={(v) => {
                   setQty(v);
-                  const parsed = parseInt(v, 10);
-                  if (!Number.isNaN(parsed) && parsed > 0 && selectedSku.refPriceCny > 0) {
-                    setTargetPrice(String(Math.round(parsed * selectedSku.refPriceCny)));
+                  if (!isCustom) {
+                    const parsed = parseInt(v, 10);
+                    if (!Number.isNaN(parsed) && parsed > 0 && selectedSku.refPriceCny > 0) {
+                      setTargetPrice(String(Math.round(parsed * selectedSku.refPriceCny)));
+                    }
                   }
                 }}
                 keyboardType="numeric"
@@ -116,7 +269,14 @@ export const CreateRFQScreen: React.FC<{ navigation: any }> = ({ navigation }) =
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.label}>{isZh ? '目标采购总价 (CNY) *' : 'Бюджет (CNY) *'}</Text>
-              <TextInput style={styles.input} value={targetPrice} onChangeText={setTargetPrice} keyboardType="numeric" />
+              <TextInput
+                style={styles.input}
+                value={targetPrice}
+                onChangeText={setTargetPrice}
+                keyboardType="numeric"
+                placeholder={isCustom ? (isZh ? '如 50000' : 'напр. 50000') : undefined}
+                placeholderTextColor={THEME.colors.textSecondary}
+              />
             </View>
           </View>
           <Pressable onPress={() => navigation.navigate('FXCenter')}>
@@ -126,6 +286,38 @@ export const CreateRFQScreen: React.FC<{ navigation: any }> = ({ navigation }) =
                 : `≈ ${approxRub} ₽ (${fxRates.source} ${fxRates.cnyToRub.toFixed(2)} · График →)`}
             </Text>
           </Pressable>
+
+          {isCustom && (
+            <>
+              <Text style={styles.label}>
+                {isZh ? 'HS / ТН ВЭД 编码（选填，供报关预审）' : 'Код ТН ВЭД (необяз., для таможни)'}
+              </Text>
+              <TextInput
+                style={styles.input}
+                value={customHsCode}
+                onChangeText={setCustomHsCode}
+                placeholder={isZh ? '例如：7307210000（不清楚可留空，由报关代理核定）' : 'Напр.: 7307210000 (можно оставить пустым)'}
+                placeholderTextColor={THEME.colors.textSecondary}
+                keyboardType="numeric"
+              />
+
+              <Text style={styles.label}>
+                {isZh ? '规格 / 材质 / 包装要求（选填）' : 'Спецификация, материал и упаковка (необяз.)'}
+              </Text>
+              <TextInput
+                style={[styles.input, styles.textArea]}
+                value={customSpecs}
+                onChangeText={setCustomSpecs}
+                multiline
+                placeholder={
+                  isZh
+                    ? '填写尺寸、材质标准、出口木箱/托盘包装或俄文贴标要求，帮助供应商精准报价…'
+                    : 'Укажите размеры, марку материала, упаковку или маркировку ЕАС для точного расчёта КП…'
+                }
+                placeholderTextColor={THEME.colors.textSecondary}
+              />
+            </>
+          )}
 
           <Text style={styles.label}>{isZh ? '期望跨境运输方式 *' : 'Предпочитаемый вид транспорта *'}</Text>
           <View style={styles.modeGrid}>
@@ -172,9 +364,13 @@ export const CreateRFQScreen: React.FC<{ navigation: any }> = ({ navigation }) =
         <View style={styles.transBanner}>
           <Text style={styles.transTitle}>🌐 {isZh ? '中俄双语自动互译已启用' : 'Автоперевод RU ↔ ZH активен'}</Text>
           <Text style={styles.transSub}>
-            {isZh
-              ? `RU: ${selectedSku.titleRu} · ${numQty} ${selectedSku.unitRu || 'кг'} · ${TRANSPORT_META[mode].ru} · ${incoterms}`
-              : `ZH: ${selectedSku.titleZh} · ${numQty} ${selectedSku.unitZh || 'kg'} · ${TRANSPORT_META[mode].zh} · ${incoterms}`}
+            {isCustom
+              ? isZh
+                ? `提交后系统将自动翻译自定义品名与规格并推送给中俄供应商 · ${numQty} ${activeUnitObj.ru} · ${TRANSPORT_META[mode].ru} · ${incoterms}`
+                : `После отправки система переведёт описание для поставщиков · ${numQty} ${activeUnitObj.zh} · ${TRANSPORT_META[mode].zh} · ${incoterms}`
+              : isZh
+                ? `RU: ${selectedSku.titleRu} · ${numQty} ${selectedSku.unitRu || 'кг'} · ${TRANSPORT_META[mode].ru} · ${incoterms}`
+                : `ZH: ${selectedSku.titleZh} · ${numQty} ${selectedSku.unitZh || 'kg'} · ${TRANSPORT_META[mode].zh} · ${incoterms}`}
           </Text>
         </View>
 
@@ -185,10 +381,25 @@ export const CreateRFQScreen: React.FC<{ navigation: any }> = ({ navigation }) =
               feedback.toast('warning', isZh ? '请完善询价信息' : 'Заполните поля RFQ', isZh ? '请填写货物名称与有效目标总价' : 'Укажите товар и бюджет');
               return;
             }
+            const titleParts = [itemName.trim()];
+            if (isCustom && customHsCode.trim()) {
+              titleParts.push(`[HS ${customHsCode.trim()}]`);
+            }
+            if (isCustom && customSpecs.trim()) {
+              titleParts.push(`· ${customSpecs.trim()}`);
+            }
+            const composedTitle = titleParts.join(' ').slice(0, 200);
+            const categoryCode = isCustom
+              ? customCategory === 'CUSTOM'
+                ? 'CUSTOM'
+                : `CUSTOM-${customCategory}`
+              : selectedSku.code;
+
             await createRfq({
-              title: itemName.trim(),
-              category: selectedSku.code,
+              title: composedTitle,
+              category: categoryCode,
               qty: numQty,
+              unit: apiUnitCode,
               incoterms,
               target_price: String(numPrice),
               currency: 'CNY',
@@ -196,7 +407,9 @@ export const CreateRFQScreen: React.FC<{ navigation: any }> = ({ navigation }) =
             });
             feedback.toast(
               'success',
-              isZh ? '询价单已发布' : 'Запрос RFQ опубликован',
+              isCustom
+                ? isZh ? '自定义询价单已发布' : 'Нестандартный RFQ опубликован'
+                : isZh ? '询价单已发布' : 'Запрос RFQ опубликован',
               isZh ? `${incoterms} · ${TRANSPORT_META[mode].zh} · 已推送至供应商` : `${incoterms} · ${TRANSPORT_META[mode].ru}`
             );
             navigation.navigate('CompareOffers');
@@ -214,6 +427,38 @@ export const CreateRFQScreen: React.FC<{ navigation: any }> = ({ navigation }) =
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: THEME.colors.background },
   body: { padding: 16, gap: 12, paddingBottom: 32 },
+  sourceSwitch: {
+    flexDirection: 'row',
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 12,
+    padding: 4,
+    gap: 4,
+  },
+  sourceTab: {
+    flex: 1,
+    minHeight: 38,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sourceTabActive: { backgroundColor: THEME.colors.primary },
+  sourceTabText: { fontSize: 12.5, fontWeight: '700', color: THEME.colors.textSecondary },
+  sourceTabTextActive: { color: '#FFFFFF' },
+  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  smallChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: THEME.colors.background,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  smallChipActive: { backgroundColor: THEME.colors.highlightBg, borderColor: THEME.colors.primary },
+  smallChipText: { fontSize: 12, fontWeight: '600', color: THEME.colors.textSecondary },
+  smallChipTextActive: { color: THEME.colors.primary, fontWeight: '800' },
+  textArea: { minHeight: 74, textAlignVertical: 'top', paddingVertical: 10 },
   card: { backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 14, padding: 14, gap: 8 },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   twoCol: { flexDirection: 'row', gap: 10 },

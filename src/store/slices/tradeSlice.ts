@@ -480,17 +480,22 @@ export const refreshLiveDataThunk = createAsyncThunk('trade/refreshLiveData', as
 
 export const createRfqThunk = createAsyncThunk(
   'trade/createRfq',
-  async (payload: {
-    title: string;
-    category: string;
-    qty: number;
-    incoterms: string;
-    target_price: string;
-    currency: string;
-    transport_mode?: TransportMode;
-  }) => {
+  async (
+    payload: {
+      title: string;
+      category: string;
+      qty: number;
+      unit?: string;
+      incoterms: string;
+      target_price: string;
+      currency: string;
+      transport_mode?: TransportMode;
+    },
+    { dispatch }
+  ) => {
     try {
       await tradeApi.createRfq(payload);
+      dispatch(refreshLiveDataThunk());
       return { mode: 'live' as const };
     } catch {
       return { mode: 'offline' as const };

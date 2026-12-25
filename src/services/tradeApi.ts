@@ -161,12 +161,21 @@ export const tradeApi = {
     title: string;
     category: string;
     qty: number;
+    unit?: string;
     incoterms: string;
     target_price: string;
     currency: string;
     transport_mode?: TransportMode;
   }) {
-    const res = await apiClient.post('/rfq/', payload);
+    const res = await apiClient.post('/rfq/', {
+      title: payload.title.slice(0, 200),
+      category_code: (payload.category || 'CUSTOM').slice(0, 32),
+      qty: payload.qty,
+      unit: (payload.unit || 'шт.').slice(0, 12),
+      incoterms: payload.incoterms,
+      target_price: payload.target_price,
+      currency: payload.currency,
+    });
     return res.data;
   },
 

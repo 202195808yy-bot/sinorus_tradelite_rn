@@ -165,6 +165,7 @@ export function useApp() {
       title: string;
       category: string;
       qty: number;
+      unit?: string;
       incoterms: string;
       target_price: string;
       currency: string;
