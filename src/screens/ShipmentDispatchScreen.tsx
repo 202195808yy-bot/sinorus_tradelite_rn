@@ -1,5 +1,14 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet } from 'react-native';
+import {
+  View,
+  Text,
+  TextInput,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  KeyboardAvoidingView,
+  Platform,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { feedback } from '../components/FeedbackHost';
 import { HeaderBar } from '../components/HeaderBar';
@@ -80,7 +89,16 @@ export const ShipmentDispatchScreen: React.FC<{ navigation: any }> = ({ navigati
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
       <HeaderBar title={isZh ? '登记批次发运' : 'Новая отгрузка'} onBack={() => navigation.goBack()} />
-      <ScrollView contentContainerStyle={styles.body}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 24}
+      >
+        <ScrollView
+          contentContainerStyle={styles.body}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+        >
         <View style={[styles.ledgerBox, isOver && styles.ledgerOver]}>
           <Text style={[styles.ledgerText, isOver && { color: THEME.colors.error }]}>
             {isOver
@@ -155,14 +173,15 @@ export const ShipmentDispatchScreen: React.FC<{ navigation: any }> = ({ navigati
             {isZh ? '确认批次发运并开启轨迹跟踪 →' : 'Подтвердить отгрузку и открыть трекинг →'}
           </Text>
         </Pressable>
-      </ScrollView>
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: THEME.colors.background },
-  body: { padding: 16, gap: 12, paddingBottom: 32 },
+  body: { padding: 16, gap: 12, paddingBottom: 140 },
   ledgerBox: {
     backgroundColor: THEME.colors.highlightBg,
     borderWidth: 1,

@@ -1,5 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet } from 'react-native';
+import {
+  View,
+  Text,
+  TextInput,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  KeyboardAvoidingView,
+  Platform,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
 import { AccessDeniedCard } from '../components/AccessDeniedCard';
@@ -159,7 +168,16 @@ export const CreateRFQScreen: React.FC<{ navigation: any; route?: any }> = ({ na
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
       <HeaderBar title={isZh ? '新建询价单 (RFQ)' : 'Новый запрос (RFQ)'} onBack={() => navigation.goBack()} />
-      <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 24}
+      >
+      <ScrollView
+        contentContainerStyle={styles.body}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+      >
         {/* Source Mode Switch: Catalog Template vs Custom Non-Standard */}
         <View style={styles.sourceSwitch}>
           <Pressable
@@ -420,13 +438,14 @@ export const CreateRFQScreen: React.FC<{ navigation: any; route?: any }> = ({ na
           </Text>
         </Pressable>
       </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: THEME.colors.background },
-  body: { padding: 16, gap: 12, paddingBottom: 32 },
+  body: { padding: 16, gap: 12, paddingBottom: 140 },
   sourceSwitch: {
     flexDirection: 'row',
     backgroundColor: THEME.colors.surface,

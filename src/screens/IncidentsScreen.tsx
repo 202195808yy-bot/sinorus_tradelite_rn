@@ -9,6 +9,8 @@ import {
   RefreshControl,
   Image,
   Modal,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -251,9 +253,15 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
         </View>
       )}
 
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 24}
+      >
       <ScrollView
         contentContainerStyle={styles.body}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={refreshLiveData} />}
       >
         {activeTab === 'list' || !canReportIncident ? (
@@ -482,6 +490,7 @@ export const IncidentsScreen: React.FC<{ navigation: any; route?: any }> = ({ na
           </View>
         )}
       </ScrollView>
+      </KeyboardAvoidingView>
 
       {/* Branded MD3 Resolution Conclusion Modal */}
       <Modal

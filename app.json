@@ -9,6 +9,7 @@
       "package": "com.vlsu.sinorustradelite",
       "versionCode": 1,
       "usesCleartextTraffic": true,
+      "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "backgroundColor": "#1565C0"
       },
