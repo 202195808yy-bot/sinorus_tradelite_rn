@@ -78,7 +78,7 @@ export const ScannerScreen: React.FC = () => {
   const [scanMode, setScanMode] = useState<'camera' | 'manual'>('camera');
   const [permission, requestPermission] = useCameraPermissions();
   const [torchOn, setTorchOn] = useState(false);
-  const [autoBind, setAutoBind] = useState(true);
+  const [autoBind, setAutoBind] = useState(false);
   const [scanPaused, setScanPaused] = useState(false);
   const [code, setCode] = useState('');
   const [codeFormat, setCodeFormat] = useState('EAN-13 / QR');
@@ -86,7 +86,9 @@ export const ScannerScreen: React.FC = () => {
   const [showOfflineTranslate, setShowOfflineTranslate] = useState(false);
   const [dictQuery, setDictQuery] = useState('');
 
-  const lastScanRef = useRef<{ value: string; ts: number }>({ value: '', ts: 0 });
+  // Multi-frame stability consensus + global cooldown to prevent noisy 1D barcode spam (e.g. creased CODE39)
+  const lastAcceptedRef = useRef<{ value: string; ts: number }>({ value: '', ts: 0 });
+  const stabilityRef = useRef<{ value: string; count: number; ts: number }>({ value: '', count: 0, ts: 0 });
 
   useEffect(() => {
     if (route?.params?.orderNo) {
@@ -182,13 +184,32 @@ export const ScannerScreen: React.FC = () => {
     if (!raw) return;
 
     const now = Date.now();
-    // 2.2s cooldown for the same code so continuous camera doesn't spam
-    if (lastScanRef.current.value === raw && now - lastScanRef.current.ts < 2200) {
+    const fmt = String(result.type || 'QR').toUpperCase();
+
+    // 1) Global 1.8s cooldown after any accepted scan so creased barcodes can't spam
+    if (now - lastAcceptedRef.current.ts < 1800) {
       return;
     }
-    lastScanRef.current = { value: raw, ts: now };
 
-    const fmt = String(result.type || 'QR').toUpperCase();
+    // 2) For 1D barcodes (especially CODE39 without checksum), require 2 identical frames within 1.2s
+    const isQr = fmt.includes('QR');
+    if (!isQr) {
+      const prev = stabilityRef.current;
+      if (prev.value === raw && now - prev.ts < 1200) {
+        stabilityRef.current = { value: raw, count: prev.count + 1, ts: now };
+      } else {
+        stabilityRef.current = { value: raw, count: 1, ts: now };
+        return;
+      }
+      if (stabilityRef.current.count < 2) {
+        return;
+      }
+    }
+
+    // Accepted stable scan
+    lastAcceptedRef.current = { value: raw, ts: now };
+    stabilityRef.current = { value: '', count: 0, ts: 0 };
+
     setCode(raw);
     setCodeFormat(fmt);
 
@@ -196,10 +217,11 @@ export const ScannerScreen: React.FC = () => {
       bindCodeToOrder(raw, fmt);
     } else {
       setScanPaused(true);
+      const parsed = parseScannedSummary(raw, isZh);
       feedback.toast(
         'info',
         isZh ? `识别成功 (${fmt})` : `Распознан (${fmt})`,
-        isZh ? `请确认绑定箱码：${raw}` : `Подтвердите привязку: ${raw}`
+        isZh ? `核对后点击下方按钮绑定：${parsed.shortCode}` : `Подтвердите привязку: ${parsed.shortCode}`
       );
     }
   };
@@ -383,28 +405,39 @@ export const ScannerScreen: React.FC = () => {
           </View>
         )}
 
-        {/* Current Scanned Preview (when manual confirm mode in camera) */}
+        {/* Current Scanned Preview (default single-scan confirm mode in camera) */}
         {scanMode === 'camera' && !autoBind && Boolean(code) && (
-          <View style={styles.card}>
+          <View style={[styles.card, { borderColor: THEME.colors.primary, borderWidth: 1.5 }]}>
             <View style={styles.rowBetween}>
               <Text style={{ color: THEME.colors.success, fontWeight: '700', fontSize: 12.5 }}>
-                ✓ {codeFormat} · {isZh ? '识别成功，等待确认' : 'Код распознан'}
+                ✓ {codeFormat} · {isZh ? '已稳定识别，请核对后绑定' : 'Код распознан, подтвердите'}
               </Text>
               <StatusPill label={selectedOrderNo} variant="primary" />
             </View>
-            <Text style={styles.title}>{code}</Text>
-            <Pressable
-              style={styles.primaryBtn}
-              onPress={() => {
-                bindCodeToOrder(code, codeFormat);
-                setCode('');
-                setScanPaused(false);
-              }}
-            >
-              <Text style={styles.primaryText}>
-                {isZh ? `确认绑定并继续扫下一箱 →` : `Привязать и сканировать дальше →`}
-              </Text>
-            </Pressable>
+            <Text style={styles.title}>{parseScannedSummary(code, isZh).display}</Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Pressable
+                style={[styles.demoBtn, { flex: 1 }]}
+                onPress={() => {
+                  setCode('');
+                  setScanPaused(false);
+                }}
+              >
+                <Text style={styles.demoBtnText}>{isZh ? '重新扫描' : 'Перескан'}</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.primaryBtn, { flex: 2, marginTop: 0 }]}
+                onPress={() => {
+                  bindCodeToOrder(code, codeFormat);
+                  setCode('');
+                  setScanPaused(false);
+                }}
+              >
+                <Text style={styles.primaryText}>
+                  {isZh ? '确认绑定并继续扫 →' : 'Привязать и дальше →'}
+                </Text>
+              </Pressable>
+            </View>
           </View>
         )}
 
@@ -414,10 +447,24 @@ export const ScannerScreen: React.FC = () => {
             <Text style={styles.subTitle}>
               📦 {isZh ? `本单已扫箱码清单 (${orderBoundItems.length})` : `Отсканированные короба (${orderBoundItems.length})`}
             </Text>
-            <StatusPill
-              label={apiOnline ? (isZh ? '可即时同步' : 'Онлайн') : (isZh ? '离线缓冲' : 'Офлайн')}
-              variant={apiOnline ? 'success' : 'warning'}
-            />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              {orderBoundItems.length > 0 && (
+                <Pressable
+                  style={styles.undoBtn}
+                  onPress={() => {
+                    orderBoundItems.forEach((it) => removeSyncOp(it.id));
+                    setBoundItems((prev) => prev.filter((x) => x.orderNo !== selectedOrderNo));
+                    feedback.toast('info', isZh ? '已清空本单扫码清单' : 'Список очищен');
+                  }}
+                >
+                  <Text style={styles.undoBtnText}>{isZh ? '清空' : 'Очистить'}</Text>
+                </Pressable>
+              )}
+              <StatusPill
+                label={apiOnline ? (isZh ? '可即时同步' : 'Онлайн') : (isZh ? '离线缓冲' : 'Офлайн')}
+                variant={apiOnline ? 'success' : 'warning'}
+              />
+            </View>
           </View>
 
           {orderBoundItems.length === 0 ? (
