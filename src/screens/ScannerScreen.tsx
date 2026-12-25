@@ -11,6 +11,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useIsFocused, useNavigation, useRoute } from '@react-navigation/native';
 import { CameraView, useCameraPermissions, BarcodeScanningResult } from 'expo-camera';
 import { AccessDeniedCard } from '../components/AccessDeniedCard';
@@ -54,7 +55,11 @@ interface ScannedCarton {
   checkpointLabel: string;
   orderNo: string;
   scannedAt: string;
+  synced?: boolean;
 }
+
+const SCANNED_STORAGE_KEY = 'tradelite.scanned_cartons.v1';
+const TARGET_BOXES_STORAGE_KEY = 'tradelite.target_boxes.v1';
 
 interface ScanVerifyResult {
   matchedType: string;
@@ -104,7 +109,7 @@ export const ScannerScreen: React.FC = () => {
   const initialOrderNo = route?.params?.orderNo || orders[0]?.number || 'ORD-2026-0010';
   const [selectedOrderNo, setSelectedOrderNo] = useState<string>(initialOrderNo);
   const [checkpoint, setCheckpoint] = useState<ScanCheckpointKey>(defaultCheckpointForRole(role));
-  const [targetBoxes, setTargetBoxes] = useState<number>(10);
+  const [targetBoxesMap, setTargetBoxesMap] = useState<Record<string, number>>({});
   const [scanMode, setScanMode] = useState<'camera' | 'manual'>('camera');
   const [permission, requestPermission] = useCameraPermissions();
   const [torchOn, setTorchOn] = useState(false);
@@ -115,8 +120,53 @@ export const ScannerScreen: React.FC = () => {
   const [verifyingCode, setVerifyingCode] = useState(false);
   const [verifyResult, setVerifyResult] = useState<ScanVerifyResult | null>(null);
   const [boundItems, setBoundItems] = useState<ScannedCarton[]>([]);
+  const [hydrated, setHydrated] = useState(false);
   const [showOfflineTranslate, setShowOfflineTranslate] = useState(false);
   const [dictQuery, setDictQuery] = useState('');
+
+  const targetBoxes = targetBoxesMap[selectedOrderNo] || 10;
+  const setTargetBoxes = (n: number) => {
+    setTargetBoxesMap((prev) => ({ ...prev, [selectedOrderNo]: n }));
+  };
+
+  // Persist & rehydrate scanned cartons + per-order target box count across screen exits
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const [rawCartons, rawTargets] = await Promise.all([
+          AsyncStorage.getItem(SCANNED_STORAGE_KEY),
+          AsyncStorage.getItem(TARGET_BOXES_STORAGE_KEY),
+        ]);
+        if (!alive) return;
+        if (rawCartons) {
+          const parsed = JSON.parse(rawCartons);
+          if (Array.isArray(parsed)) setBoundItems(parsed);
+        }
+        if (rawTargets) {
+          const parsedTargets = JSON.parse(rawTargets);
+          if (parsedTargets && typeof parsedTargets === 'object') setTargetBoxesMap(parsedTargets);
+        }
+      } catch {
+        // ignore storage read error
+      } finally {
+        if (alive) setHydrated(true);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    AsyncStorage.setItem(SCANNED_STORAGE_KEY, JSON.stringify(boundItems)).catch(() => {});
+  }, [boundItems, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    AsyncStorage.setItem(TARGET_BOXES_STORAGE_KEY, JSON.stringify(targetBoxesMap)).catch(() => {});
+  }, [targetBoxesMap, hydrated]);
 
   const activeCheckpoint = SCAN_CHECKPOINTS.find((c) => c.key === checkpoint) || SCAN_CHECKPOINTS[0];
 
@@ -705,6 +755,7 @@ export const ScannerScreen: React.FC = () => {
                     </Text>
                     <Text style={styles.boundMeta}>
                       {item.checkpointLabel} · {item.format} · {item.scannedAt}
+                      {item.synced ? (isZh ? ' · ✓ 已同步' : ' · ✓ Синхр.') : (isZh ? ' · 待同步' : ' · Ожидает')}
                     </Text>
                   </View>
                   <Pressable
@@ -729,6 +780,9 @@ export const ScannerScreen: React.FC = () => {
                 onPress={async () => {
                   if (apiOnline) {
                     await syncNowWithServer();
+                    setBoundItems((prev) =>
+                      prev.map((it) => (it.orderNo === selectedOrderNo ? { ...it, synced: true } : it))
+                    );
                   }
                   navigation.navigate('OfflineSync');
                 }}
@@ -742,10 +796,13 @@ export const ScannerScreen: React.FC = () => {
                 onPress={async () => {
                   if (apiOnline) {
                     await syncNowWithServer();
+                    setBoundItems((prev) =>
+                      prev.map((it) => (it.orderNo === selectedOrderNo ? { ...it, synced: true } : it))
+                    );
                   }
                   feedback.toast(
                     'success',
-                    isZh ? '点验记录已同步' : 'Данные синхронизированы',
+                    isZh ? '点验记录已同步并留存台账' : 'Данные синхронизированы',
                     isZh ? `返回 ${selectedOrderNo} 推进履约阶段` : `Переход к заказу ${selectedOrderNo}`
                   );
                   navigation.navigate('OrderDetail', { orderNo: selectedOrderNo });
