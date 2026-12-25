@@ -16,6 +16,8 @@ import {
 import {
   addSyncOp as addSyncOpAction,
   clearSyncQueue as clearSyncQueueAction,
+  purgeAppliedOps as purgeAppliedOpsAction,
+  removeSyncOp as removeSyncOpAction,
   resolveConflict as resolveConflictAction,
   syncNowThunk,
 } from '../store/slices/syncSlice';
@@ -189,6 +191,8 @@ export function useApp() {
     confirmPayment: async (paymentId: string) => dispatch(confirmPaymentThunk(paymentId)).unwrap(),
     syncQueue: sync.syncQueue,
     addSyncOp: (op: SyncOperation) => dispatch(addSyncOpAction(op)),
+    removeSyncOp: (id: string) => dispatch(removeSyncOpAction(id)),
+    purgeAppliedOps: () => dispatch(purgeAppliedOpsAction()),
     resolveConflict: (id: string, strategy: 'server' | 'local') =>
       dispatch(resolveConflictAction({ id, strategy })),
     syncNowWithServer: async (): Promise<{ synced: number; mode: 'live' | 'offline' }> => {

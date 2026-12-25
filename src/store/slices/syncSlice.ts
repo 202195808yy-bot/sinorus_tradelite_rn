@@ -37,7 +37,23 @@ const syncSlice = createSlice({
   initialState,
   reducers: {
     addSyncOp(state, action: PayloadAction<SyncOperation>) {
-      state.syncQueue.unshift(action.payload);
+      // Deduplicate by identical id or identical (orderNo + titleZh) within pending/applied
+      const exists = state.syncQueue.some(
+        (it) =>
+          it.id === action.payload.id ||
+          (it.orderNo === action.payload.orderNo && it.titleZh === action.payload.titleZh && it.status === 'pending')
+      );
+      if (!exists) {
+        state.syncQueue.unshift(action.payload);
+        storage.saveSyncQueue(state.syncQueue).catch(() => {});
+      }
+    },
+    removeSyncOp(state, action: PayloadAction<string>) {
+      state.syncQueue = state.syncQueue.filter((it) => it.id !== action.payload);
+      storage.saveSyncQueue(state.syncQueue).catch(() => {});
+    },
+    purgeAppliedOps(state) {
+      state.syncQueue = state.syncQueue.filter((it) => it.status !== 'applied');
       storage.saveSyncQueue(state.syncQueue).catch(() => {});
     },
     resolveConflict(state, action: PayloadAction<{ id: string; strategy: 'server' | 'local' }>) {
@@ -77,5 +93,5 @@ const syncSlice = createSlice({
   },
 });
 
-export const { addSyncOp, resolveConflict, clearSyncQueue } = syncSlice.actions;
+export const { addSyncOp, removeSyncOp, purgeAppliedOps, resolveConflict, clearSyncQueue } = syncSlice.actions;
 export default syncSlice.reducer;

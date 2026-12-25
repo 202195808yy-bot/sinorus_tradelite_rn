@@ -9,7 +9,7 @@ import {
   Switch,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation, useRoute } from '@react-navigation/native';
+import { useIsFocused, useNavigation, useRoute } from '@react-navigation/native';
 import { CameraView, useCameraPermissions, BarcodeScanningResult } from 'expo-camera';
 import { AccessDeniedCard } from '../components/AccessDeniedCard';
 import { feedback } from '../components/FeedbackHost';
@@ -30,9 +30,27 @@ function makeUuidV4(): string {
 interface ScannedCarton {
   id: string;
   code: string;
+  displayLabel?: string;
   format: string;
   orderNo: string;
   scannedAt: string;
+}
+
+/** Parse Russian 54-ФЗ fiscal receipt QR (t=...&s=...&fn=...) or clean long QR strings */
+function parseScannedSummary(raw: string, isZh: boolean): { display: string; shortCode: string } {
+  const mSum = raw.match(/(?:^|&)s=([\d.]+)/);
+  const mTime = raw.match(/(?:^|&)t=(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})/);
+  const mFn = raw.match(/(?:^|&)fn=(\d+)/);
+  if (mSum && mFn) {
+    const dt = mTime ? `${mTime[1]}-${mTime[2]}-${mTime[3]} ${mTime[4]}:${mTime[5]}` : '';
+    const shortCode = `ФН-${mFn[1].slice(-6)}`;
+    const display = isZh
+      ? `🧾 俄方票据 QR · ${mSum[1]} ₽${dt ? ` · ${dt}` : ''} (${shortCode})`
+      : `🧾 Чек 54-ФЗ · ${mSum[1]} ₽${dt ? ` · ${dt}` : ''} (${shortCode})`;
+    return { display, shortCode };
+  }
+  const trimmed = raw.length > 36 ? `${raw.slice(0, 36)}…` : raw;
+  return { display: trimmed, shortCode: trimmed };
 }
 
 const OFFLINE_LABEL_DICT = [
@@ -49,9 +67,10 @@ const OFFLINE_LABEL_DICT = [
 ];
 
 export const ScannerScreen: React.FC = () => {
-  const { lang, role, orders, apiOnline, addSyncOp, syncNowWithServer } = useApp();
+  const { lang, role, orders, apiOnline, addSyncOp, removeSyncOp, syncNowWithServer } = useApp();
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
+  const isFocused = useIsFocused();
   const isZh = lang === 'zh';
 
   const initialOrderNo = route?.params?.orderNo || orders[0]?.number || 'ORD-2026-0010';
@@ -128,9 +147,12 @@ export const ScannerScreen: React.FC = () => {
     }
 
     const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const parsedZh = parseScannedSummary(clean, true);
+    const parsedRu = parseScannedSummary(clean, false);
     const entry: ScannedCarton = {
       id: makeUuidV4(),
       code: clean,
+      displayLabel: isZh ? parsedZh.display : parsedRu.display,
       format: formatLabel,
       orderNo: selectedOrderNo,
       scannedAt: nowStr,
@@ -143,14 +165,14 @@ export const ScannerScreen: React.FC = () => {
       orderNo: selectedOrderNo,
       time: nowStr,
       status: 'pending',
-      titleZh: `扫码绑定箱码 (${clean} · ${formatLabel})`,
-      titleRu: `Привязка короба (${clean} · ${formatLabel})`,
+      titleZh: `扫码绑定 (${parsedZh.display})`,
+      titleRu: `Скан (${parsedRu.display})`,
     });
 
     feedback.toast(
       'success',
       isZh ? `已绑定第 ${orderBoundItems.length + 1} 箱` : `Привязано мест: ${orderBoundItems.length + 1}`,
-      `${selectedOrderNo} · ${clean}`
+      `${selectedOrderNo} · ${isZh ? parsedZh.shortCode : parsedRu.shortCode}`
     );
   };
 
@@ -258,15 +280,17 @@ export const ScannerScreen: React.FC = () => {
               </View>
             ) : (
               <View style={styles.cameraWrap}>
-                <CameraView
-                  style={StyleSheet.absoluteFill}
-                  facing="back"
-                  enableTorch={torchOn}
-                  barcodeScannerSettings={{
-                    barcodeTypes: ['ean13', 'ean8', 'qr', 'code128', 'code39', 'upc_a', 'upc_e'],
-                  }}
-                  onBarcodeScanned={scanPaused ? undefined : handleBarcodeScanned}
-                />
+                {isFocused && (
+                  <CameraView
+                    style={StyleSheet.absoluteFill}
+                    facing="back"
+                    enableTorch={torchOn}
+                    barcodeScannerSettings={{
+                      barcodeTypes: ['ean13', 'ean8', 'qr', 'code128', 'code39', 'upc_a', 'upc_e'],
+                    }}
+                    onBarcodeScanned={scanPaused ? undefined : handleBarcodeScanned}
+                  />
+                )}
                 <View style={styles.overlayTop}>
                   <Text style={styles.overlayHint}>
                     {scanPaused
@@ -410,14 +434,20 @@ export const ScannerScreen: React.FC = () => {
                     <Text style={styles.boundIdxText}>#{orderBoundItems.length - idx}</Text>
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.boundCode}>{item.code}</Text>
+                    <Text style={styles.boundCode} numberOfLines={2}>
+                      {item.displayLabel || item.code}
+                    </Text>
                     <Text style={styles.boundMeta}>
                       {item.format} · {item.scannedAt} · UUID {item.id.slice(0, 8)}
                     </Text>
                   </View>
                   <Pressable
                     style={styles.undoBtn}
-                    onPress={() => setBoundItems((prev) => prev.filter((x) => x.id !== item.id))}
+                    onPress={() => {
+                      setBoundItems((prev) => prev.filter((x) => x.id !== item.id));
+                      removeSyncOp(item.id);
+                      feedback.toast('info', isZh ? '已撤销该条扫码记录' : 'Запись удалена', item.orderNo);
+                    }}
                   >
                     <Text style={styles.undoBtnText}>{isZh ? '撤销' : 'Удалить'}</Text>
                   </Pressable>
