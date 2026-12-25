@@ -363,12 +363,45 @@ export const OrderDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ 
     { key: 'chat', zh: '双语消息', ru: 'Чат', route: 'ChatDetail', show: RBAC.canUseChat(role) },
   ].filter((t) => t.show);
 
+  const handleQuickAction = (routeName: string) => {
+    const cur = order.stageCurrent;
+    if (routeName === 'Scanner' && cur < 3) {
+      feedback.toast(
+        'warning',
+        isZh ? '工厂尚未进入打包环节' : 'Упаковка ещё не началась',
+        isZh
+          ? `当前为第 ${cur}/7 阶段，请等待 R2 完成生产备货后再扫码绑箱`
+          : `Текущий этап ${cur}/7. Дождитесь завершения производства (R2).`
+      );
+      return;
+    }
+    if (routeName === 'ShipmentDispatch' && cur < 4) {
+      feedback.toast(
+        'warning',
+        isZh ? '暂不可提前登记发运' : 'Отгрузка пока недоступна',
+        isZh
+          ? `当前为第 ${cur}/7 阶段，请等待工厂完成生产与打包贴标后再发运`
+          : `Текущий этап ${cur}/7. Сначала завершите производство и упаковку.`
+      );
+      return;
+    }
+    if (routeName === 'Tracking' && cur < 4 && orderShipments.length === 0) {
+      feedback.toast(
+        'info',
+        isZh ? '该订单尚未发运' : 'Заказ ещё не отгружен',
+        isZh ? '完成阶段 4 批次发运后即可在此查看实时轨迹' : 'Трекинг появится после этапа 4 (Отгрузка).'
+      );
+      return;
+    }
+    navigation.navigate(routeName, { orderNo: order.number });
+  };
+
   const quickActions = [
-    { labelZh: '⊞ 扫码', labelRu: '⊞ Сканер', route: 'Scanner', show: RBAC.canScanBarcode(role), danger: false },
-    { labelZh: '🚛 发运', labelRu: '🚛 Отгрузка', route: 'ShipmentDispatch', show: RBAC.canDispatchShipment(role), danger: false },
-    { labelZh: '📍 跟踪', labelRu: '📍 Трекинг', route: 'Tracking', show: RBAC.canTrackLogistics(role), danger: false },
-    { labelZh: '💳 结算', labelRu: '💳 Оплаты', route: 'Payments', show: RBAC.canAccessPayments(role), danger: false },
-    { labelZh: '⚠ 异常', labelRu: '⚠ Риск', route: 'Incidents', show: role !== 'R5_FINANCE', danger: true },
+    { labelZh: '⊞ 扫码', labelRu: '⊞ Сканер', route: 'Scanner', show: RBAC.canScanBarcode(role), danger: false, locked: order.stageCurrent < 3 },
+    { labelZh: '🚛 发运', labelRu: '🚛 Отгрузка', route: 'ShipmentDispatch', show: RBAC.canDispatchShipment(role), danger: false, locked: order.stageCurrent < 4 },
+    { labelZh: '📍 跟踪', labelRu: '📍 Трекинг', route: 'Tracking', show: RBAC.canTrackLogistics(role), danger: false, locked: order.stageCurrent < 4 && orderShipments.length === 0 },
+    { labelZh: '💳 结算', labelRu: '💳 Оплаты', route: 'Payments', show: RBAC.canAccessPayments(role), danger: false, locked: false },
+    { labelZh: '⚠ 异常', labelRu: '⚠ Риск', route: 'Incidents', show: role !== 'R5_FINANCE', danger: true, locked: false },
   ].filter((q) => q.show);
 
   const handleCompleteStage = async (st: StageDef, noteText: string) => {
@@ -464,8 +497,12 @@ export const OrderDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ 
             {quickActions.map((q) => (
               <Pressable
                 key={q.route}
-                style={[styles.quickBtn, q.danger && { borderColor: '#FECACA' }]}
-                onPress={() => navigation.navigate(q.route, { orderNo: order.number })}
+                style={[
+                  styles.quickBtn,
+                  q.danger && { borderColor: '#FECACA' },
+                  q.locked && { opacity: 0.5 },
+                ]}
+                onPress={() => handleQuickAction(q.route)}
               >
                 <Text style={[styles.quickText, q.danger && { color: THEME.colors.error }]}>
                   {isZh ? q.labelZh : q.labelRu}
@@ -531,13 +568,21 @@ export const OrderDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ 
                       {isZh ? '待责任方' : 'Ожидание'}
                     </Text>
                   </View>
-                ) : canJumpRoute ? (
+                ) : isDone && canJumpRoute ? (
                   <Pressable style={styles.stageCta} onPress={() => navigation.navigate(st.route, { orderNo: order.number })}>
                     <Text style={styles.stageCtaText}>{isZh ? '查看 →' : 'Открыть →'}</Text>
                   </Pressable>
                 ) : isDone ? (
                   <Text style={styles.doneLabel}>{isZh ? '已完成' : 'Готово'}</Text>
-                ) : null}
+                ) : st.code === 'CUSTOMS' && canJumpRoute ? (
+                  <Pressable style={styles.prepCta} onPress={() => navigation.navigate(st.route, { orderNo: order.number })}>
+                    <Text style={styles.prepCtaText}>{isZh ? '预备单证' : 'Подг. док.'}</Text>
+                  </Pressable>
+                ) : (
+                  <View style={styles.lockedBadge}>
+                    <Text style={styles.lockedBadgeText}>{isZh ? '未开始' : 'Не начат'}</Text>
+                  </View>
+                )}
               </View>
             );
           })}
@@ -771,6 +816,10 @@ const styles = StyleSheet.create({
   primaryBtnText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '700' },
   waitingBadge: { backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 8 },
   waitingBadgeText: { fontSize: 11, fontWeight: '700', color: THEME.colors.textSecondary },
+  lockedBadge: { backgroundColor: THEME.colors.background, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 8 },
+  lockedBadgeText: { fontSize: 11, fontWeight: '600', color: THEME.colors.textMuted },
+  prepCta: { backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.highlightBorder, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 8 },
+  prepCtaText: { fontSize: 11, fontWeight: '700', color: THEME.colors.primary },
   doneLabel: { fontSize: 11, fontWeight: '700', color: THEME.colors.success },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.48)', justifyContent: 'center', padding: 18 },
   modalCard: { backgroundColor: THEME.colors.surface, borderRadius: 16, padding: 16, gap: 10, borderWidth: 1, borderColor: THEME.colors.border },
