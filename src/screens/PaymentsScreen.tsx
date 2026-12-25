@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, RefreshControl, Share } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { feedback } from '../components/FeedbackHost';
@@ -10,19 +10,31 @@ import { getRoleLabel, localizeApiMessage } from '../i18n/translations';
 import { THEME } from '../theme/theme';
 import { RBAC } from '../utils/rbac';
 
-export const PaymentsScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
+export const PaymentsScreen: React.FC<{ navigation: any; route?: any }> = ({ navigation, route }) => {
   const { lang, role, payments, fxRates, isSyncing, refreshLiveData, submitPaymentProof, confirmPayment } = useApp();
   const isZh = lang === 'zh';
+  const [selectedOrderNo, setSelectedOrderNo] = useState<string>(route?.params?.orderNo || '');
   const [filter, setFilter] = useState<'all' | 'pending' | 'submitted' | 'freight'>('all');
   const [refInput, setRefInput] = useState('CIPS-20261118-90421');
 
-  const confirmedTotal = payments.filter((p) => p.status === 'confirmed').reduce((s, p) => s + p.amountCny, 0);
-  const pendingTotal = payments
+  useEffect(() => {
+    if (route?.params?.orderNo) {
+      setSelectedOrderNo(String(route.params.orderNo));
+      setFilter('all');
+    }
+  }, [route?.params?.orderNo]);
+
+  const basePayments = selectedOrderNo
+    ? payments.filter((p) => p.orderNo === selectedOrderNo)
+    : payments;
+
+  const confirmedTotal = basePayments.filter((p) => p.status === 'confirmed').reduce((s, p) => s + p.amountCny, 0);
+  const pendingTotal = basePayments
     .filter((p) => p.status === 'pending' || p.status === 'submitted')
     .reduce((s, p) => s + p.amountCny, 0);
-  const pendingCount = payments.filter((p) => p.status === 'pending').length;
-  const submittedCount = payments.filter((p) => p.status === 'submitted').length;
-  const freightCount = payments.filter((p) => p.kind === 'freight').length;
+  const pendingCount = basePayments.filter((p) => p.status === 'pending').length;
+  const submittedCount = basePayments.filter((p) => p.status === 'submitted').length;
+  const freightCount = basePayments.filter((p) => p.kind === 'freight').length;
 
   const fmtRub = (cny: number) => {
     const rub = cny * fxRates.cnyToRub;
@@ -50,7 +62,7 @@ export const PaymentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
     );
   }
 
-  const items = payments.filter((p) => {
+  const items = basePayments.filter((p) => {
     if (filter === 'all') return true;
     if (filter === 'freight') return p.kind === 'freight';
     return p.status === filter;
@@ -123,9 +135,22 @@ export const PaymentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
           </View>
         </View>
 
+        {Boolean(selectedOrderNo) && (
+          <View style={styles.orderFilterBanner}>
+            <Text style={styles.orderFilterText}>
+              📦 {isZh
+                ? `当前仅看订单 ${selectedOrderNo} 结算清单 (${basePayments.length} 笔)`
+                : `Фильтр по заказу ${selectedOrderNo} (${basePayments.length})`}
+            </Text>
+            <Pressable style={styles.clearOrderBtn} onPress={() => setSelectedOrderNo('')}>
+              <Text style={styles.clearOrderText}>{isZh ? '查看全部 ✕' : 'Все ✕'}</Text>
+            </Pressable>
+          </View>
+        )}
+
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
           {[
-            { k: 'all', zh: `全部 (${payments.length})`, ru: `Все (${payments.length})` },
+            { k: 'all', zh: `全部 (${basePayments.length})`, ru: `Все (${basePayments.length})` },
             { k: 'pending', zh: `待付款 (${pendingCount})`, ru: `К оплате (${pendingCount})` },
             { k: 'submitted', zh: `待核销 (${submittedCount})`, ru: `Сверка (${submittedCount})` },
             { k: 'freight', zh: `🚂 运费单 (${freightCount})`, ru: `🚂 Фрахт (${freightCount})` },
@@ -136,7 +161,21 @@ export const PaymentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
           ))}
         </ScrollView>
 
-        {items.map((p) => {
+        {items.length === 0 ? (
+          <View style={styles.card}>
+            <Text style={styles.invTitle}>
+              {selectedOrderNo
+                ? isZh ? `订单 ${selectedOrderNo} 暂无匹配账单` : `По заказу ${selectedOrderNo} счетов не найдено`
+                : isZh ? '当前筛选下暂无结算账单' : 'Нет счетов по фильтру'}
+            </Text>
+            {Boolean(selectedOrderNo) && (
+              <Pressable style={styles.clearOrderFullBtn} onPress={() => setSelectedOrderNo('')}>
+                <Text style={styles.clearOrderFullText}>{isZh ? '显示全部订单账单' : 'Показать все счета'}</Text>
+              </Pressable>
+            )}
+          </View>
+        ) : (
+          items.map((p) => {
           const rub = Math.round(p.amountCny * fxRates.cnyToRub).toLocaleString('en-US');
           return (
             <View key={p.id} style={styles.card}>
@@ -213,7 +252,8 @@ export const PaymentsScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
               )}
             </View>
           );
-        })}
+          })
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -257,4 +297,21 @@ const styles = StyleSheet.create({
   exportBtnText: { fontSize: 11.5, fontWeight: '800', color: THEME.colors.primary },
   actionBtnText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '700' },
   input: { backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 10, paddingHorizontal: 10, minHeight: 40, fontSize: 12.5 },
+  orderFilterBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    backgroundColor: THEME.colors.highlightBg,
+    borderWidth: 1,
+    borderColor: THEME.colors.highlightBorder,
+    borderRadius: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  orderFilterText: { fontSize: 12, fontWeight: '800', color: THEME.colors.primary, flex: 1 },
+  clearOrderBtn: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: 7, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: THEME.colors.highlightBorder },
+  clearOrderText: { fontSize: 11, fontWeight: '700', color: THEME.colors.primary },
+  clearOrderFullBtn: { marginTop: 4, minHeight: 38, borderRadius: 9, backgroundColor: THEME.colors.highlightBg, borderWidth: 1, borderColor: THEME.colors.primary, alignItems: 'center', justifyContent: 'center' },
+  clearOrderFullText: { fontSize: 12.5, fontWeight: '700', color: THEME.colors.primary },
 });
