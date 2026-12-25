@@ -33,6 +33,19 @@ const SCAN_CHECKPOINTS: { key: ScanCheckpointKey; icon: string; zh: string; ru: 
   { key: 'WAREHOUSE', icon: '📍', zh: '目的仓点验', ru: 'Склад РФ' },
 ];
 
+function checkpointsForRole(role: UserRole) {
+  if (role === 'R2_SUPPLIER') {
+    return SCAN_CHECKPOINTS.filter((c) => c.key === 'PACKAGING' || c.key === 'DISPATCH');
+  }
+  if (role === 'R3_LOGISTICS') {
+    return SCAN_CHECKPOINTS.filter((c) => c.key === 'DISPATCH' || c.key === 'WAREHOUSE');
+  }
+  if (role === 'R4_CUSTOMS') {
+    return SCAN_CHECKPOINTS.filter((c) => c.key === 'CUSTOMS');
+  }
+  return SCAN_CHECKPOINTS;
+}
+
 function defaultCheckpointForRole(role: UserRole): ScanCheckpointKey {
   if (role === 'R3_LOGISTICS') return 'DISPATCH';
   if (role === 'R4_CUSTOMS') return 'CUSTOMS';
@@ -83,7 +96,14 @@ function parseScannedSummary(raw: string, isZh: boolean): { display: string; sho
       : `🧾 Чек 54-ФЗ · ${mSum[1]} ₽${dt ? ` · ${dt}` : ''} (${shortCode})`;
     return { display, shortCode };
   }
-  const trimmed = raw.length > 36 ? `${raw.slice(0, 36)}…` : raw;
+  const mUrl = raw.match(/^https?:\/\/(?:www\.)?([^/\s]+)(\/[^\s]*)?/i);
+  if (mUrl) {
+    const host = mUrl[1];
+    const path = mUrl[2] ? (mUrl[2].length > 14 ? `${mUrl[2].slice(0, 14)}…` : mUrl[2]) : '';
+    const display = `🔗 ${host}${path}`;
+    return { display, shortCode: host };
+  }
+  const trimmed = raw.length > 32 ? `${raw.slice(0, 32)}…` : raw;
   return { display: trimmed, shortCode: trimmed };
 }
 
@@ -166,7 +186,8 @@ export const ScannerScreen: React.FC = () => {
     };
   }, []);
 
-  const activeCheckpoint = SCAN_CHECKPOINTS.find((c) => c.key === checkpoint) || SCAN_CHECKPOINTS[0];
+  const roleCheckpoints = useMemo(() => checkpointsForRole(role), [role]);
+  const activeCheckpoint = roleCheckpoints.find((c) => c.key === checkpoint) || roleCheckpoints[0];
 
   // Multi-frame stability consensus + global cooldown to prevent noisy 1D barcode spam (e.g. creased CODE39)
   const lastAcceptedRef = useRef<{ value: string; ts: number }>({ value: '', ts: 0 });
@@ -440,14 +461,14 @@ export const ScannerScreen: React.FC = () => {
           </View>
         )}
 
-        {/* Role-Aware Scan Checkpoint Selector */}
-        <View style={{ gap: 6 }}>
+        {/* Role-Aware Scan Checkpoint Selector (scoped strictly to current role's duties) */}
+        <View style={styles.cpRow}>
           <Text style={styles.sectionLabel}>
-            {isZh ? '扫码业务环节（自动写入轨迹节点）' : 'Этап сканирования (для трекинга)'}
+            {isZh ? '业务环节：' : 'Этап:'}
           </Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-            {SCAN_CHECKPOINTS.map((cp) => {
-              const act = checkpoint === cp.key;
+            {roleCheckpoints.map((cp) => {
+              const act = activeCheckpoint.key === cp.key;
               return (
                 <Pressable
                   key={cp.key}
@@ -750,24 +771,29 @@ export const ScannerScreen: React.FC = () => {
                     </Text>
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.boundCode} numberOfLines={2}>
+                    <Text style={styles.boundCode} numberOfLines={1}>
                       {item.displayLabel || item.code}
                     </Text>
-                    <Text style={styles.boundMeta}>
+                    <Text style={styles.boundMeta} numberOfLines={1}>
                       {item.checkpointLabel} · {item.format} · {item.scannedAt}
-                      {item.synced ? (isZh ? ' · ✓ 已同步' : ' · ✓ Синхр.') : (isZh ? ' · 待同步' : ' · Ожидает')}
                     </Text>
                   </View>
-                  <Pressable
-                    style={styles.undoBtn}
-                    onPress={() => {
-                      updateBoundItems((prev) => prev.filter((x) => x.id !== item.id));
-                      removeSyncOp(item.id);
-                      feedback.toast('info', isZh ? '已撤销该条扫码记录' : 'Запись удалена', item.orderNo);
-                    }}
-                  >
-                    <Text style={styles.undoBtnText}>{isZh ? '撤销' : 'Удалить'}</Text>
-                  </Pressable>
+                  {item.synced ? (
+                    <View style={styles.syncedTag}>
+                      <Text style={styles.syncedTagText}>✓ {isZh ? '已同步' : 'Синхр.'}</Text>
+                    </View>
+                  ) : (
+                    <Pressable
+                      style={styles.undoBtn}
+                      onPress={() => {
+                        updateBoundItems((prev) => prev.filter((x) => x.id !== item.id));
+                        removeSyncOp(item.id);
+                        feedback.toast('info', isZh ? '已撤销该条扫码记录' : 'Запись удалена', item.orderNo);
+                      }}
+                    >
+                      <Text style={styles.undoBtnText}>{isZh ? '撤销' : 'Удалить'}</Text>
+                    </Pressable>
+                  )}
                 </View>
               ))}
             </View>
@@ -873,6 +899,7 @@ const styles = StyleSheet.create({
   modeTabText: { fontSize: 12.5, fontWeight: '700', color: THEME.colors.textSecondary },
   modeTabTextActive: { color: '#FFFFFF' },
   sectionLabel: { fontSize: 12, fontWeight: '700', color: THEME.colors.textSecondary },
+  cpRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   chipRow: { gap: 8 },
   orderChip: {
     paddingHorizontal: 11,
@@ -942,7 +969,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   permBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
-  cameraWrap: { height: 230, backgroundColor: '#000', position: 'relative', justifyContent: 'center', alignItems: 'center' },
+  cameraWrap: { height: 196, backgroundColor: '#000', position: 'relative', justifyContent: 'center', alignItems: 'center' },
   overlayTop: {
     position: 'absolute',
     top: 10,
@@ -1064,6 +1091,15 @@ const styles = StyleSheet.create({
     borderColor: '#FECACA',
   },
   undoBtnText: { fontSize: 11, fontWeight: '700', color: THEME.colors.error },
+  syncedTag: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 7,
+    backgroundColor: THEME.colors.successBg,
+    borderWidth: 1,
+    borderColor: '#BBF7D0',
+  },
+  syncedTagText: { fontSize: 11, fontWeight: '700', color: THEME.colors.success },
   syncActions: { flexDirection: 'row', gap: 8 },
   dictSearch: {
     minHeight: 38,
