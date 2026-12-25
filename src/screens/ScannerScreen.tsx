@@ -1,10 +1,20 @@
-import React, { useState } from 'react';
-import { ScrollView, View, Text, Pressable, StyleSheet } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ScrollView,
+  View,
+  Text,
+  TextInput,
+  Pressable,
+  StyleSheet,
+  Switch,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
+import { CameraView, useCameraPermissions, BarcodeScanningResult } from 'expo-camera';
 import { AccessDeniedCard } from '../components/AccessDeniedCard';
 import { feedback } from '../components/FeedbackHost';
 import { HeaderBar } from '../components/HeaderBar';
+import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
 import { THEME } from '../theme/theme';
 import { RBAC } from '../utils/rbac';
@@ -17,19 +27,69 @@ function makeUuidV4(): string {
   });
 }
 
-const OFFLINE_LABEL_SAMPLES = [
-  { ru: 'Хрупкий груз · Не кантовать', zh: '易碎品 · 切勿倒置' },
-  { ru: 'Вес брутто: 24,5 кг · Место 12/40', zh: '毛重：24.5 kg · 箱号 12/40' },
-  { ru: 'Станция назначения: Москва-Товарная', zh: '目的站：莫斯科货运站' },
+interface ScannedCarton {
+  id: string;
+  code: string;
+  format: string;
+  orderNo: string;
+  scannedAt: string;
+}
+
+const OFFLINE_LABEL_DICT = [
+  { ru: 'Хрупкий груз · Осторожно', zh: '易碎品 · 小心轻放', tag: '警示' },
+  { ru: 'Не кантовать', zh: '切勿倒置 / 禁止翻滚', tag: '警示' },
+  { ru: 'Беречь от влаги', zh: '防潮 / 怕湿', tag: '防护' },
+  { ru: 'Верх · Не переворачивать', zh: '此面向上 · 切勿倒放', tag: '方向' },
+  { ru: 'Штабелировать не более 4 ярусов', zh: '堆码层数极限：不超过 4 层', tag: '堆码' },
+  { ru: 'Беречь от нагрева / солнца', zh: '防晒 / 远离热源', tag: '防护' },
+  { ru: 'Вес брутто / Вес нетто (кг)', zh: '毛重 / 净重（公斤）', tag: '计量' },
+  { ru: 'Место № 12/40', zh: '箱号 / 件号：第 12 件（共 40 件）', tag: '计量' },
+  { ru: 'Станция назначения: Москва-Товарная', zh: '目的站：莫斯科货运站', tag: '运输' },
+  { ru: 'Знак обращения ЕАС', zh: '欧亚海关联盟 EAC 认证标识', tag: '清关' },
 ];
 
 export const ScannerScreen: React.FC = () => {
-  const { lang, role, orders, addSyncOp } = useApp();
+  const { lang, role, orders, apiOnline, addSyncOp, syncNow } = useApp();
   const navigation = useNavigation<any>();
+  const route = useRoute<any>();
   const isZh = lang === 'zh';
-  const [code, setCode] = useState('4607012345678');
-  const [selectedOrderNo, setSelectedOrderNo] = useState<string>(orders[0]?.number || 'TR-2026-0402');
-  const [showOfflineTranslate, setShowOfflineTranslate] = useState(true);
+
+  const initialOrderNo = route?.params?.orderNo || orders[0]?.number || 'ORD-2026-0010';
+  const [selectedOrderNo, setSelectedOrderNo] = useState<string>(initialOrderNo);
+  const [scanMode, setScanMode] = useState<'camera' | 'manual'>('camera');
+  const [permission, requestPermission] = useCameraPermissions();
+  const [torchOn, setTorchOn] = useState(false);
+  const [autoBind, setAutoBind] = useState(true);
+  const [scanPaused, setScanPaused] = useState(false);
+  const [code, setCode] = useState('');
+  const [codeFormat, setCodeFormat] = useState('EAN-13 / QR');
+  const [boundItems, setBoundItems] = useState<ScannedCarton[]>([]);
+  const [showOfflineTranslate, setShowOfflineTranslate] = useState(false);
+  const [dictQuery, setDictQuery] = useState('');
+
+  const lastScanRef = useRef<{ value: string; ts: number }>({ value: '', ts: 0 });
+
+  useEffect(() => {
+    if (route?.params?.orderNo) {
+      setSelectedOrderNo(route.params.orderNo);
+    }
+  }, [route?.params?.orderNo]);
+
+  const orderBoundItems = useMemo(
+    () => boundItems.filter((item) => item.orderNo === selectedOrderNo),
+    [boundItems, selectedOrderNo]
+  );
+
+  const filteredDict = useMemo(() => {
+    const q = dictQuery.trim().toLowerCase();
+    if (!q) return OFFLINE_LABEL_DICT;
+    return OFFLINE_LABEL_DICT.filter(
+      (row) =>
+        row.ru.toLowerCase().includes(q) ||
+        row.zh.toLowerCase().includes(q) ||
+        row.tag.toLowerCase().includes(q)
+    );
+  }, [dictQuery]);
 
   if (!RBAC.canScanBarcode(role)) {
     return (
@@ -46,96 +106,390 @@ export const ScannerScreen: React.FC = () => {
     );
   }
 
+  const bindCodeToOrder = (rawValue: string, formatLabel: string) => {
+    const clean = rawValue.trim();
+    if (!clean) {
+      feedback.toast(
+        'warning',
+        isZh ? '请先扫码或输入箱码' : 'Введите или отсканируйте код',
+        isZh ? '箱码内容不能为空' : 'Поле кода не может быть пустым'
+      );
+      return;
+    }
+
+    const exists = boundItems.some((item) => item.orderNo === selectedOrderNo && item.code === clean);
+    if (exists) {
+      feedback.toast(
+        'warning',
+        isZh ? '重复箱码已拦截' : 'Дубликат кода отклонён',
+        isZh ? `${clean} 已绑定至 ${selectedOrderNo}` : `${clean} уже привязан к ${selectedOrderNo}`
+      );
+      return;
+    }
+
+    const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const entry: ScannedCarton = {
+      id: makeUuidV4(),
+      code: clean,
+      format: formatLabel,
+      orderNo: selectedOrderNo,
+      scannedAt: nowStr,
+    };
+
+    setBoundItems((prev) => [entry, ...prev]);
+    addSyncOp({
+      id: entry.id,
+      op: 'INSERT · tracking_events',
+      orderNo: selectedOrderNo,
+      time: nowStr,
+      status: 'pending',
+      titleZh: `扫码绑定箱码 (${clean} · ${formatLabel})`,
+      titleRu: `Привязка короба (${clean} · ${formatLabel})`,
+    });
+
+    feedback.toast(
+      'success',
+      isZh ? `已绑定第 ${orderBoundItems.length + 1} 箱` : `Привязано мест: ${orderBoundItems.length + 1}`,
+      `${selectedOrderNo} · ${clean}`
+    );
+  };
+
+  const handleBarcodeScanned = (result: BarcodeScanningResult) => {
+    if (scanPaused) return;
+    const raw = String(result.data || '').trim();
+    if (!raw) return;
+
+    const now = Date.now();
+    // 2.2s cooldown for the same code so continuous camera doesn't spam
+    if (lastScanRef.current.value === raw && now - lastScanRef.current.ts < 2200) {
+      return;
+    }
+    lastScanRef.current = { value: raw, ts: now };
+
+    const fmt = String(result.type || 'QR').toUpperCase();
+    setCode(raw);
+    setCodeFormat(fmt);
+
+    if (autoBind) {
+      bindCodeToOrder(raw, fmt);
+    } else {
+      setScanPaused(true);
+      feedback.toast(
+        'info',
+        isZh ? `识别成功 (${fmt})` : `Распознан (${fmt})`,
+        isZh ? `请确认绑定箱码：${raw}` : `Подтвердите привязку: ${raw}`
+      );
+    }
+  };
+
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <HeaderBar title={isZh ? '扫码识别与核验' : 'Сканирование кодов'} onBack={() => navigation.goBack()} />
-      <ScrollView contentContainerStyle={styles.pad}>
-        <View style={styles.cameraMock}>
-          <Text style={styles.camLabel}>
-            {isZh ? '条码 / 二维码取景框（支持弱网离线识别）' : 'Видоискатель EAN-13 / QR (офлайн)'}
-          </Text>
-          <View style={styles.frame}>
-            <Text style={styles.codeText}>{code}</Text>
-          </View>
+
+      <ScrollView contentContainerStyle={styles.pad} keyboardShouldPersistTaps="handled">
+        {/* Mode Switch: Real Camera vs Manual/Demo Input */}
+        <View style={styles.modeSwitch}>
           <Pressable
-            style={styles.simBtn}
-            onPress={() => setCode(`4607012${Math.floor(100000 + Math.random() * 899999)}`)}
+            style={[styles.modeTab, scanMode === 'camera' && styles.modeTabActive]}
+            onPress={() => {
+              setScanMode('camera');
+              setScanPaused(false);
+            }}
           >
-            <Text style={{ color: '#90CAF9', fontWeight: '700' }}>
-              {isZh ? '模拟扫描新箱码' : 'Симулировать скан'}
+            <Text style={[styles.modeTabText, scanMode === 'camera' && styles.modeTabTextActive]}>
+              📷 {isZh ? '真机摄像头扫码' : 'Камера (EAN/QR)'}
+            </Text>
+          </Pressable>
+          <Pressable
+            style={[styles.modeTab, scanMode === 'manual' && styles.modeTabActive]}
+            onPress={() => setScanMode('manual')}
+          >
+            <Text style={[styles.modeTabText, scanMode === 'manual' && styles.modeTabTextActive]}>
+              ⌨️ {isZh ? '手工补录 / 演示' : 'Вручную / Демо'}
             </Text>
           </Pressable>
         </View>
 
         {/* Target Order Selector */}
         {orders.length > 0 && (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-            {orders.slice(0, 6).map((o) => {
-              const act = selectedOrderNo === o.number;
-              return (
-                <Pressable
-                  key={o.id}
-                  style={[styles.orderChip, act && styles.orderChipActive]}
-                  onPress={() => setSelectedOrderNo(o.number)}
-                >
-                  <Text style={[styles.orderChipText, act && { color: THEME.colors.primary, fontWeight: '800' }]}>
-                    {o.number}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
+          <View style={{ gap: 6 }}>
+            <Text style={styles.sectionLabel}>
+              {isZh ? `当前绑定目标订单（已扫 ${orderBoundItems.length} 箱）` : `Целевой заказ (отсканировано: ${orderBoundItems.length})`}
+            </Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+              {orders.slice(0, 8).map((o) => {
+                const act = selectedOrderNo === o.number;
+                const count = boundItems.filter((b) => b.orderNo === o.number).length;
+                return (
+                  <Pressable
+                    key={o.id}
+                    style={[styles.orderChip, act && styles.orderChipActive]}
+                    onPress={() => setSelectedOrderNo(o.number)}
+                  >
+                    <Text style={[styles.orderChipText, act && { color: THEME.colors.primary, fontWeight: '800' }]}>
+                      {o.number}{count > 0 ? ` (${count})` : ''}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
         )}
 
-        {/* Scanned Result + Local Buffer Card */}
-        <View style={styles.card}>
-          <Text style={{ color: THEME.colors.success, fontWeight: '700', fontSize: 13 }}>
-            ✓ EAN-13 / QR · {isZh ? '离线识别成功' : 'Код распознан офлайн'}
-          </Text>
-          <Text style={styles.title}>{code}</Text>
-          <Text style={styles.meta}>
-            {isZh ? `绑定订单：${selectedOrderNo} · 写入本地 sync_log (UUID v4)` : `Заказ: ${selectedOrderNo} · буфер sync_log (UUID v4)`}
-          </Text>
-          <Pressable
-            style={styles.primaryBtn}
-            onPress={() => {
-              addSyncOp({
-                id: makeUuidV4(),
-                op: 'INSERT · tracking_events',
-                orderNo: selectedOrderNo,
-                time: isZh ? '刚刚' : 'Сейчас',
-                status: 'pending',
-                titleZh: `扫码核验箱码 (${code})`,
-                titleRu: `Сканирование кода (${code})`,
-              });
-              feedback.toast(
-                'success',
-                isZh ? '已写入本地离线缓冲队列' : 'Добавлено в офлайн-очередь',
-                isZh ? `订单 ${selectedOrderNo} · 联网自动幂等同步` : `Заказ ${selectedOrderNo} · синк при подключении`
-              );
-              navigation.navigate('OfflineSync');
-            }}
-          >
-            <Text style={styles.primaryText}>
-              {isZh ? `绑定至 ${selectedOrderNo} 并入队 →` : `Привязать к ${selectedOrderNo} →`}
+        {/* Camera Viewfinder OR Manual Input Card */}
+        {scanMode === 'camera' ? (
+          <View style={styles.cameraBox}>
+            {!permission?.granted ? (
+              <View style={styles.permCard}>
+                <Text style={styles.permIcon}>📷</Text>
+                <Text style={styles.permTitle}>
+                  {isZh ? '需要摄像头权限扫描货箱条码 / 二维码' : 'Нужен доступ к камере для сканирования'}
+                </Text>
+                <Text style={styles.permSub}>
+                  {isZh
+                    ? '支持 EAN-13、Code128、QR 码实时识别，弱网环境自动写入离线缓冲队列。'
+                    : 'Поддержка EAN-13, Code128 и QR в офлайн-режиме.'}
+                </Text>
+                <Pressable style={styles.permBtn} onPress={requestPermission}>
+                  <Text style={styles.permBtnText}>
+                    {isZh ? '授权并开启摄像头' : 'Разрешить камеру'}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : (
+              <View style={styles.cameraWrap}>
+                <CameraView
+                  style={styles.cameraView}
+                  facing="back"
+                  enableTorch={torchOn}
+                  barcodeScannerSettings={{
+                    barcodeTypes: ['ean13', 'ean8', 'qr', 'code128', 'code39', 'upc_a', 'upc_e'],
+                  }}
+                  onBarcodeScanned={scanPaused ? undefined : handleBarcodeScanned}
+                />
+                <View style={styles.overlayTop}>
+                  <Text style={styles.overlayHint}>
+                    {scanPaused
+                      ? isZh ? '已暂停识别 · 点击继续扫下一箱' : 'Пауза · Нажмите для продолжения'
+                      : isZh ? '将货箱条码 / 二维码对准取景框' : 'Наведите камеру на штрихкод / QR'}
+                  </Text>
+                </View>
+                <View style={styles.reticle} pointerEvents="none" />
+                <View style={styles.overlayBottom}>
+                  <Pressable
+                    style={[styles.camToolBtn, torchOn && styles.camToolBtnActive]}
+                    onPress={() => setTorchOn((v) => !v)}
+                  >
+                    <Text style={styles.camToolText}>
+                      {torchOn ? (isZh ? '🔦 关补光' : '🔦 Выкл') : (isZh ? '🔦 补光灯' : '🔦 Свет')}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    style={styles.camToolBtn}
+                    onPress={() => setScanPaused((v) => !v)}
+                  >
+                    <Text style={styles.camToolText}>
+                      {scanPaused ? (isZh ? '▶ 继续扫' : '▶ Скан') : (isZh ? '⏸ 暂停' : '⏸ Пауза')}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            )}
+
+            {/* Continuous Scan Toggle */}
+            <View style={styles.autoBindRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.autoBindTitle}>
+                  {isZh ? '连续扫箱自动绑定' : 'Непрерывное сканирование'}
+                </Text>
+                <Text style={styles.autoBindSub}>
+                  {isZh ? '开启后扫到新码自动入列并防重，适合批量装柜' : 'Авто-привязка с защитой от дубликатов'}
+                </Text>
+              </View>
+              <Switch
+                value={autoBind}
+                onValueChange={(v) => {
+                  setAutoBind(v);
+                  if (v) setScanPaused(false);
+                }}
+                trackColor={{ false: '#CBD5E1', true: '#93C5FD' }}
+                thumbColor={autoBind ? THEME.colors.primary : '#F8FAFC'}
+              />
+            </View>
+          </View>
+        ) : (
+          <View style={styles.card}>
+            <Text style={styles.subTitle}>
+              ⌨️ {isZh ? '箱码手工补录（条码破损/受潮兜底）' : 'Ручной ввод кода (если этикетка повреждена)'}
             </Text>
-          </Pressable>
+            <View style={styles.manualRow}>
+              <TextInput
+                style={styles.manualInput}
+                value={code}
+                onChangeText={(v) => {
+                  setCode(v);
+                  setCodeFormat('MANUAL');
+                }}
+                placeholder={isZh ? '输入 EAN-13 / 箱号 / 封条号…' : 'Введите EAN-13 / номер короба…'}
+                placeholderTextColor={THEME.colors.textSecondary}
+                autoCapitalize="characters"
+              />
+              <Pressable
+                style={styles.demoBtn}
+                onPress={() => {
+                  const gen = `4607012${Math.floor(100000 + Math.random() * 899999)}`;
+                  setCode(gen);
+                  setCodeFormat('EAN-13');
+                }}
+              >
+                <Text style={styles.demoBtnText}>{isZh ? '🎲 演示码' : '🎲 Демо'}</Text>
+              </Pressable>
+            </View>
+            <Pressable
+              style={styles.primaryBtn}
+              onPress={() => {
+                bindCodeToOrder(code, codeFormat);
+                setCode('');
+              }}
+            >
+              <Text style={styles.primaryText}>
+                {isZh ? `确认绑定至 ${selectedOrderNo}` : `Привязать к ${selectedOrderNo}`}
+              </Text>
+            </Pressable>
+          </View>
+        )}
+
+        {/* Current Scanned Preview (when manual confirm mode in camera) */}
+        {scanMode === 'camera' && !autoBind && Boolean(code) && (
+          <View style={styles.card}>
+            <View style={styles.rowBetween}>
+              <Text style={{ color: THEME.colors.success, fontWeight: '700', fontSize: 12.5 }}>
+                ✓ {codeFormat} · {isZh ? '识别成功，等待确认' : 'Код распознан'}
+              </Text>
+              <StatusPill label={selectedOrderNo} variant="primary" />
+            </View>
+            <Text style={styles.title}>{code}</Text>
+            <Pressable
+              style={styles.primaryBtn}
+              onPress={() => {
+                bindCodeToOrder(code, codeFormat);
+                setCode('');
+                setScanPaused(false);
+              }}
+            >
+              <Text style={styles.primaryText}>
+                {isZh ? `确认绑定并继续扫下一箱 →` : `Привязать и сканировать дальше →`}
+              </Text>
+            </Pressable>
+          </View>
+        )}
+
+        {/* Bound Carton List for Current Order */}
+        <View style={styles.card}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.subTitle}>
+              📦 {isZh ? `本单已扫箱码清单 (${orderBoundItems.length})` : `Отсканированные короба (${orderBoundItems.length})`}
+            </Text>
+            <StatusPill
+              label={apiOnline ? (isZh ? '可即时同步' : 'Онлайн') : (isZh ? '离线缓冲' : 'Офлайн')}
+              variant={apiOnline ? 'success' : 'warning'}
+            />
+          </View>
+
+          {orderBoundItems.length === 0 ? (
+            <Text style={styles.meta}>
+              {isZh
+                ? `尚未绑定箱码。对准货箱条码即可连续扫入 ${selectedOrderNo}，支持自动防重。`
+                : `Пока нет привязанных кодов для ${selectedOrderNo}.`}
+            </Text>
+          ) : (
+            <View style={{ gap: 7 }}>
+              {orderBoundItems.map((item, idx) => (
+                <View key={item.id} style={styles.boundRow}>
+                  <View style={styles.boundIdx}>
+                    <Text style={styles.boundIdxText}>#{orderBoundItems.length - idx}</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.boundCode}>{item.code}</Text>
+                    <Text style={styles.boundMeta}>
+                      {item.format} · {item.scannedAt} · UUID {item.id.slice(0, 8)}
+                    </Text>
+                  </View>
+                  <Pressable
+                    style={styles.undoBtn}
+                    onPress={() => setBoundItems((prev) => prev.filter((x) => x.id !== item.id))}
+                  >
+                    <Text style={styles.undoBtnText}>{isZh ? '撤销' : 'Удалить'}</Text>
+                  </Pressable>
+                </View>
+              ))}
+            </View>
+          )}
+
+          {orderBoundItems.length > 0 && (
+            <View style={styles.syncActions}>
+              <Pressable
+                style={[styles.primaryBtn, { flex: 1, marginTop: 2 }]}
+                onPress={async () => {
+                  if (apiOnline) {
+                    await syncNow();
+                    feedback.toast(
+                      'success',
+                      isZh ? '批量箱码同步已触发' : 'Синхронизация запущена',
+                      isZh ? `${selectedOrderNo} · 共 ${orderBoundItems.length} 箱` : `${selectedOrderNo} · ${orderBoundItems.length} мест`
+                    );
+                  } else {
+                    feedback.toast(
+                      'info',
+                      isZh ? '已安全缓存在本地队列' : 'Сохранено в локальной очереди',
+                      isZh ? '联网后将自动幂等上传至后端' : 'Будет отправлено при появлении сети'
+                    );
+                  }
+                  navigation.navigate('OfflineSync');
+                }}
+              >
+                <Text style={styles.primaryText}>
+                  {isZh
+                    ? `完成本批 (${orderBoundItems.length} 箱) · 同步/查看队列 →`
+                    : `Завершить (${orderBoundItems.length}) · Очередь →`}
+                </Text>
+              </Pressable>
+            </View>
+          )}
         </View>
 
-        {/* EXT-01 Offline Label / Shipping Mark Translation */}
+        {/* EXT-01 Interactive Offline Label / Shipping Mark Translator */}
         <View style={styles.card}>
           <Pressable style={styles.rowBetween} onPress={() => setShowOfflineTranslate((v) => !v)}>
-            <Text style={styles.subTitle}>🌐 {isZh ? '箱唛/标签离线中俄翻译' : 'Офлайн-перевод маркировки'}</Text>
+            <Text style={styles.subTitle}>
+              🌐 {isZh ? '箱唛/标签离线中俄查译词典' : 'Офлайн-словарь маркировки RU ↔ ZH'}
+            </Text>
             <Text style={styles.toggleTxt}>{showOfflineTranslate ? '▴' : '▾'}</Text>
           </Pressable>
           {showOfflineTranslate && (
             <View style={{ gap: 8, marginTop: 4 }}>
-              {OFFLINE_LABEL_SAMPLES.map((row, idx) => (
-                <View key={idx} style={styles.transRow}>
-                  <Text style={styles.transOrig}>{isZh ? row.ru : row.zh}</Text>
-                  <Text style={styles.transRes}>→ {isZh ? row.zh : row.ru}</Text>
-                </View>
-              ))}
+              <TextInput
+                style={styles.dictSearch}
+                value={dictQuery}
+                onChangeText={setDictQuery}
+                placeholder={isZh ? '🔍 搜俄文或中文箱唛，如 Хрупкий / 防潮 / 堆码 / EAC…' : '🔍 Поиск: Хрупкий, влага, вес, EAC…'}
+                placeholderTextColor={THEME.colors.textSecondary}
+              />
+              {filteredDict.length === 0 ? (
+                <Text style={styles.meta}>
+                  {isZh ? '离线词典未命中，建议拍照后通过双语消息发送给俄方核对。' : 'Не найдено в офлайн-словаре.'}
+                </Text>
+              ) : (
+                filteredDict.map((row, idx) => (
+                  <View key={idx} style={styles.transRow}>
+                    <View style={styles.rowBetween}>
+                      <Text style={styles.transOrig}>{isZh ? row.ru : row.zh}</Text>
+                      <Text style={styles.dictTag}>{row.tag}</Text>
+                    </View>
+                    <Text style={styles.transRes}>→ {isZh ? row.zh : row.ru}</Text>
+                  </View>
+                ))
+              )}
             </View>
           )}
         </View>
@@ -147,53 +501,192 @@ export const ScannerScreen: React.FC = () => {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: THEME.colors.background },
   pad: { padding: 16, gap: 12, paddingBottom: 32 },
-  cameraMock: {
-    backgroundColor: '#0D1B2A',
-    borderRadius: 16,
-    padding: 20,
-    alignItems: 'center',
-    gap: 14,
+  modeSwitch: {
+    flexDirection: 'row',
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 12,
+    padding: 4,
+    gap: 4,
   },
-  camLabel: { color: '#CBD5E1', fontSize: 12 },
-  frame: {
-    width: '100%',
-    height: 110,
+  modeTab: { flex: 1, minHeight: 38, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  modeTabActive: { backgroundColor: THEME.colors.primary },
+  modeTabText: { fontSize: 12.5, fontWeight: '700', color: THEME.colors.textSecondary },
+  modeTabTextActive: { color: '#FFFFFF' },
+  sectionLabel: { fontSize: 12, fontWeight: '700', color: THEME.colors.textSecondary },
+  chipRow: { gap: 8 },
+  orderChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  orderChipActive: { backgroundColor: THEME.colors.highlightBg, borderColor: THEME.colors.primary },
+  orderChipText: { fontSize: 12, fontWeight: '600', color: THEME.colors.textSecondary },
+  cameraBox: {
+    backgroundColor: THEME.colors.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    overflow: 'hidden',
+  },
+  permCard: { backgroundColor: '#0D1B2A', padding: 22, alignItems: 'center', gap: 10 },
+  permIcon: { fontSize: 30 },
+  permTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '800', textAlign: 'center' },
+  permSub: { color: '#CBD5E1', fontSize: 12, textAlign: 'center', lineHeight: 17 },
+  permBtn: {
+    marginTop: 4,
+    backgroundColor: THEME.colors.primary,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  permBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  cameraWrap: { height: 230, backgroundColor: '#000', position: 'relative', justifyContent: 'center', alignItems: 'center' },
+  cameraView: { ...StyleSheet.absoluteFillObject },
+  overlayTop: {
+    position: 'absolute',
+    top: 10,
+    backgroundColor: 'rgba(15, 23, 42, 0.65)',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  overlayHint: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '700' },
+  reticle: {
+    width: '76%',
+    height: 108,
     borderWidth: 2,
     borderColor: '#38BDF8',
     borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(56,189,248,0.08)',
+    backgroundColor: 'rgba(56, 189, 248, 0.06)',
   },
-  codeText: { color: '#FFFFFF', fontSize: 22, fontWeight: '800', letterSpacing: 2 },
-  simBtn: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.08)' },
-  chipRow: { gap: 8 },
-  orderChip: { paddingHorizontal: 11, paddingVertical: 6, borderRadius: 8, backgroundColor: THEME.colors.surface, borderWidth: 1, borderColor: THEME.colors.border },
-  orderChipActive: { backgroundColor: THEME.colors.highlightBg, borderColor: THEME.colors.primary },
-  orderChipText: { fontSize: 12, fontWeight: '600', color: THEME.colors.textSecondary },
+  overlayBottom: {
+    position: 'absolute',
+    bottom: 10,
+    flexDirection: 'row',
+    gap: 10,
+  },
+  camToolBtn: {
+    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.2)',
+  },
+  camToolBtnActive: { backgroundColor: '#D97706', borderColor: '#FDE68A' },
+  camToolText: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '700' },
+  autoBindRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    backgroundColor: THEME.colors.surface,
+  },
+  autoBindTitle: { fontSize: 13, fontWeight: '700', color: THEME.colors.text },
+  autoBindSub: { fontSize: 11, color: THEME.colors.textSecondary },
   card: {
     backgroundColor: THEME.colors.surface,
     borderRadius: 14,
-    padding: 15,
+    padding: 14,
     borderWidth: 1,
     borderColor: THEME.colors.border,
     gap: 8,
   },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   title: { fontSize: 20, fontWeight: '800', color: THEME.colors.text },
-  subTitle: { fontSize: 13.5, fontWeight: '800', color: THEME.colors.primary },
+  subTitle: { fontSize: 13.5, fontWeight: '800', color: THEME.colors.primary, flex: 1 },
   toggleTxt: { fontSize: 13, fontWeight: '700', color: THEME.colors.textSecondary },
-  meta: { fontSize: 12.5, color: THEME.colors.textSecondary },
+  meta: { fontSize: 12, color: THEME.colors.textSecondary, lineHeight: 17 },
+  manualRow: { flexDirection: 'row', gap: 8 },
+  manualInput: {
+    flex: 1,
+    minHeight: 42,
+    backgroundColor: THEME.colors.background,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    fontSize: 13.5,
+    color: THEME.colors.text,
+  },
+  demoBtn: {
+    minHeight: 42,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    backgroundColor: THEME.colors.highlightBg,
+    borderWidth: 1,
+    borderColor: THEME.colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  demoBtnText: { fontSize: 12, fontWeight: '800', color: THEME.colors.primary },
   primaryBtn: {
-    minHeight: 46,
+    minHeight: 44,
     borderRadius: 12,
     backgroundColor: THEME.colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 4,
+    paddingHorizontal: 14,
+    marginTop: 2,
   },
-  primaryText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  primaryText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '700' },
+  boundRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: THEME.colors.background,
+    borderRadius: 10,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  boundIdx: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+    backgroundColor: THEME.colors.highlightBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  boundIdxText: { fontSize: 11.5, fontWeight: '800', color: THEME.colors.primary },
+  boundCode: { fontSize: 14, fontWeight: '800', color: THEME.colors.text },
+  boundMeta: { fontSize: 11, color: THEME.colors.textSecondary, marginTop: 1 },
+  undoBtn: {
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 7,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  undoBtnText: { fontSize: 11, fontWeight: '700', color: THEME.colors.error },
+  syncActions: { flexDirection: 'row', gap: 8 },
+  dictSearch: {
+    minHeight: 38,
+    backgroundColor: THEME.colors.background,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 9,
+    paddingHorizontal: 11,
+    fontSize: 12.5,
+    color: THEME.colors.text,
+  },
   transRow: { backgroundColor: THEME.colors.background, borderRadius: 9, padding: 9, gap: 2 },
-  transOrig: { fontSize: 12, color: THEME.colors.textSecondary },
+  transOrig: { fontSize: 12, color: THEME.colors.textSecondary, flex: 1 },
+  dictTag: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: THEME.colors.primary,
+    backgroundColor: THEME.colors.highlightBg,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
   transRes: { fontSize: 13, fontWeight: '700', color: THEME.colors.text },
 });
