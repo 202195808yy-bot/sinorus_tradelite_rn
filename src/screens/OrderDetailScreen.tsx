@@ -36,6 +36,8 @@ interface StageDef {
   placeholderRu: string;
   quickNotesZh: string[];
   quickNotesRu: string[];
+  outcomeOptionsZh?: string[];
+  outcomeOptionsRu?: string[];
   route?: string;
 }
 
@@ -54,6 +56,9 @@ const STAGE_DEFS: StageDef[] = [
     placeholderRu: 'Номер контракта и комментарий…',
     quickNotesZh: ['双方已确认规格与贸易条款', '电子签约生效，启动备货'],
     quickNotesRu: ['Спецификация и условия согласованы', 'Контракт подписан'],
+    outcomeOptionsZh: ['✓ 规格与 Incoterms 核对无误', '✓ 63-ФЗ 电子签章已生效'],
+    outcomeOptionsRu: ['✓ Спецификация и Incoterms сверены', '✓ ПЭП 63-ФЗ подписан'],
+    route: 'ChatDetail',
   },
   {
     code: 'PRODUCTION',
@@ -69,6 +74,9 @@ const STAGE_DEFS: StageDef[] = [
     placeholderRu: 'Номер партии, результат QC и объём…',
     quickNotesZh: ['QC 抽检合格，全数备货完成', '工厂质检报告已归档，待打包'],
     quickNotesRu: ['Контроль QC пройден', 'Партия готова к упаковке'],
+    outcomeOptionsZh: ['✓ 全检合格', '✓ AQL 抽检合格', '⚠ 让步放行（附说明）'],
+    outcomeOptionsRu: ['✓ 100% QC пройден', '✓ Выборочный AQL пройден', '⚠ Условный выпуск'],
+    route: 'Documents',
   },
   {
     code: 'PACKAGING',
@@ -132,6 +140,8 @@ const STAGE_DEFS: StageDef[] = [
     placeholderRu: 'Приёмщик, фактическое кол-во и состояние груза…',
     quickNotesZh: ['目的仓清点件数一致，外包装完好签收', '已入弗拉基米尔保税仓，无货损'],
     quickNotesRu: ['Груз принят без повреждений', 'Количество сверено, принято на склад'],
+    outcomeOptionsZh: ['✓ 件数与外包装完好签收', '⚠ 轻微破损已现场留证'],
+    outcomeOptionsRu: ['✓ Принято без повреждений', '⚠ Есть замечания (зафиксировано)'],
     route: 'Tracking',
   },
   {
@@ -163,6 +173,7 @@ export const OrderDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ 
   const [completedOverrides, setCompletedOverrides] = useState<string[]>([]);
   const [busyStage, setBusyStage] = useState<string | null>(null);
   const [confirmStage, setConfirmStage] = useState<StageDef | null>(null);
+  const [stageOutcome, setStageOutcome] = useState('');
   const [stageNote, setStageNote] = useState('');
 
   const orderShipments = useMemo(
@@ -182,11 +193,50 @@ export const OrderDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ 
 
   const canCommercial = RBAC.canViewCommercial(role);
 
-  const getStageGate = (st: StageDef) => {
+  const getStageGate = (st: StageDef): {
+    blocked: boolean;
+    warning?: boolean;
+    titleZh: string;
+    titleRu: string;
+    descZh: string;
+    descRu: string;
+    actionRoute?: string;
+    actionZh?: string;
+    actionRu?: string;
+    secondaryRoute?: string;
+    secondaryZh?: string;
+    secondaryRu?: string;
+  } => {
+    if (st.code === 'RFQ_CONFIRMED') {
+      const commercialPart = canCommercial ? ` · ¥ ${order.amountCny.toLocaleString('en-US')}` : '';
+      return {
+        blocked: false,
+        titleZh: `签约核对：${order.incoterms} · ${tm.zh}${commercialPart}`,
+        titleRu: `Сверка контракта: ${order.incoterms} · ${tm.ru}${commercialPart}`,
+        descZh: '请确认双方已就商品规格、贸易术语及 63-ФЗ 电子签章达成一致；若有异议可先双语沟通。',
+        descRu: 'Убедитесь, что спецификация, Incoterms и ПЭП 63-ФЗ согласованы сторонами.',
+        actionRoute: RBAC.canUseChat(role) ? 'ChatDetail' : undefined,
+        actionZh: '💬 去双语会话核对规格 →',
+        actionRu: '💬 Уточнить в чате →',
+      };
+    }
+    if (st.code === 'PRODUCTION') {
+      return {
+        blocked: false,
+        titleZh: '出厂质量闸口：请选择 QC 质检结论',
+        titleRu: 'Контроль качества: выберите итог QC',
+        descZh: '建议同步在单证中心上传工厂出厂质检报告/合格证，结论将写入审计日志（AuditLog）。',
+        descRu: 'Рекомендуется прикрепить акт QC в разделе «Документы». Итог попадёт в аудит.',
+        actionRoute: RBAC.canAccessDocuments(role) ? 'Documents' : undefined,
+        actionZh: '📄 去单证中心上传质检报告 →',
+        actionRu: '📄 Загрузить акт QC →',
+      };
+    }
     if (st.code === 'DISPATCHED') {
       if (orderShipments.length === 0) {
         return {
           blocked: true,
+          warning: true,
           titleZh: '前置条件未满足：尚未录入发运批次',
           titleRu: 'Не выполнено: нет партий отгрузки',
           descZh: '需先在「批次发运」录入至少 1 条运单/车柜信息，才能确认发运完成。',
@@ -209,6 +259,7 @@ export const OrderDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ 
       if (orderDocs.length === 0 || unverifiedReq.length > 0) {
         return {
           blocked: true,
+          warning: true,
           titleZh:
             orderDocs.length === 0
               ? '前置条件未满足：尚未上传清关单证'
@@ -232,11 +283,40 @@ export const OrderDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ 
         descRu: 'Укажите номер ДТ и подтвердите таможенный выпуск.',
       };
     }
+    if (st.code === 'DELIVERED') {
+      if (orderIncCount > 0) {
+        return {
+          blocked: false,
+          warning: true,
+          titleZh: `风险预警：当前存在 ${orderIncCount} 条未处理异常`,
+          titleRu: `Внимание: открытых инцидентов — ${orderIncCount}`,
+          descZh: '该订单仍有未解决的货损/短装/查验异常，建议先核实异常再签收；若带保留意见签收请选择下方验收结论。',
+          descRu: 'По заказу есть нерешённые инциденты. Проверьте их перед подписанием приёмки.',
+          actionRoute: role !== 'R5_FINANCE' ? 'Incidents' : undefined,
+          actionZh: `⚠ 去核实未结异常 (${orderIncCount}) →`,
+          actionRu: `⚠ Проверить инциденты (${orderIncCount}) →`,
+          secondaryRoute: RBAC.canTrackLogistics(role) ? 'Tracking' : undefined,
+          secondaryZh: '📍 查看物流轨迹 →',
+          secondaryRu: '📍 Трекинг →',
+        };
+      }
+      return {
+        blocked: false,
+        titleZh: '前置检查通过：当前无未结异常，可验货签收',
+        titleRu: 'Проверка пройдена: открытых инцидентов нет',
+        descZh: '请核对目的仓实收件数与外包装完好情况，选择验收结论并记录签收人。',
+        descRu: 'Сверьте фактическое количество мест и состояние упаковки перед приёмкой.',
+        actionRoute: RBAC.canTrackLogistics(role) ? 'Tracking' : undefined,
+        actionZh: '📍 查看多式联运轨迹 →',
+        actionRu: '📍 Проверить трекинг →',
+      };
+    }
     if (st.code === 'SETTLED') {
       const hasConfirmedPay = orderPayments.some((p) => p.status === 'confirmed');
       if (!hasConfirmedPay) {
         return {
           blocked: true,
+          warning: true,
           titleZh: '前置条件未满足：财务尚未确认到账',
           titleRu: 'Не выполнено: оплата не подтверждена',
           descZh: '需先由财务在「财务结算」核销确认银行水单到账，才可归档订单。',
@@ -390,7 +470,8 @@ export const OrderDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ 
             const canActThisStage = st.allowedRoles.includes(role);
             const canJumpRoute =
               st.route &&
-              ((st.route === 'Scanner' && RBAC.canScanBarcode(role)) ||
+              ((st.route === 'ChatDetail' && RBAC.canUseChat(role)) ||
+                (st.route === 'Scanner' && RBAC.canScanBarcode(role)) ||
                 (st.route === 'ShipmentDispatch' && RBAC.canDispatchShipment(role)) ||
                 (st.route === 'Documents' && RBAC.canAccessDocuments(role)) ||
                 (st.route === 'Tracking' && RBAC.canTrackLogistics(role)) ||
@@ -420,6 +501,8 @@ export const OrderDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ 
                   <Pressable
                     style={[styles.stageCta, { backgroundColor: THEME.colors.primary }]}
                     onPress={() => {
+                      const opts = isZh ? st.outcomeOptionsZh : st.outcomeOptionsRu;
+                      setStageOutcome(opts?.[0] || '');
                       setStageNote('');
                       setConfirmStage(st);
                     }}
@@ -499,7 +582,9 @@ export const OrderDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ 
           {confirmStage && (() => {
             const gate = getStageGate(confirmStage);
             const quickNotes = isZh ? confirmStage.quickNotesZh : confirmStage.quickNotesRu;
+            const outcomeOptions = isZh ? confirmStage.outcomeOptionsZh : confirmStage.outcomeOptionsRu;
             const submitting = busyStage === confirmStage.code;
+            const isWarnBox = gate.blocked || gate.warning;
             return (
               <View style={styles.modalCard}>
                 <View style={styles.rowBetween}>
@@ -516,30 +601,72 @@ export const OrderDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ 
                 </Text>
 
                 {/* Pre-condition Gate Box */}
-                <View style={[styles.gateBox, gate.blocked ? styles.gateBoxWarn : styles.gateBoxOk]}>
-                  <Text style={[styles.gateTitle, gate.blocked ? styles.gateTitleWarn : styles.gateTitleOk]}>
-                    {gate.blocked ? '⚠ ' : '✓ '}
+                <View style={[styles.gateBox, isWarnBox ? styles.gateBoxWarn : styles.gateBoxOk]}>
+                  <Text style={[styles.gateTitle, isWarnBox ? styles.gateTitleWarn : styles.gateTitleOk]}>
+                    {isWarnBox ? '⚠ ' : '✓ '}
                     {isZh ? gate.titleZh : gate.titleRu}
                   </Text>
                   <Text style={styles.gateDesc}>{isZh ? gate.descZh : gate.descRu}</Text>
-                  {gate.actionRoute && (
-                    <Pressable
-                      style={[styles.gateJumpBtn, gate.blocked && styles.gateJumpBtnWarn]}
-                      onPress={() => {
-                        const target = gate.actionRoute!;
-                        setConfirmStage(null);
-                        navigation.navigate(target, { orderNo: order.number });
-                      }}
-                    >
-                      <Text style={[styles.gateJumpText, gate.blocked && { color: '#FFFFFF' }]}>
-                        {isZh ? gate.actionZh : gate.actionRu}
-                      </Text>
-                    </Pressable>
+                  {(gate.actionRoute || gate.secondaryRoute) && (
+                    <View style={styles.gateBtnRow}>
+                      {gate.actionRoute && (
+                        <Pressable
+                          style={[styles.gateJumpBtn, isWarnBox && styles.gateJumpBtnWarn]}
+                          onPress={() => {
+                            const target = gate.actionRoute!;
+                            setConfirmStage(null);
+                            navigation.navigate(target, { orderNo: order.number });
+                          }}
+                        >
+                          <Text style={[styles.gateJumpText, isWarnBox && { color: '#FFFFFF' }]}>
+                            {isZh ? gate.actionZh : gate.actionRu}
+                          </Text>
+                        </Pressable>
+                      )}
+                      {gate.secondaryRoute && (
+                        <Pressable
+                          style={styles.gateJumpBtn}
+                          onPress={() => {
+                            const target = gate.secondaryRoute!;
+                            setConfirmStage(null);
+                            navigation.navigate(target, { orderNo: order.number });
+                          }}
+                        >
+                          <Text style={styles.gateJumpText}>
+                            {isZh ? gate.secondaryZh : gate.secondaryRu}
+                          </Text>
+                        </Pressable>
+                      )}
+                    </View>
                   )}
                 </View>
 
                 {!gate.blocked && (
                   <>
+                    {outcomeOptions && outcomeOptions.length > 0 && (
+                      <>
+                        <Text style={styles.modalLabel}>
+                          {isZh ? '核验 / 验收结论 *' : 'Итог проверки / приёмки *'}
+                        </Text>
+                        <View style={styles.quickChipWrap}>
+                          {outcomeOptions.map((opt) => {
+                            const act = stageOutcome === opt;
+                            return (
+                              <Pressable
+                                key={opt}
+                                style={[styles.outcomeChip, act && styles.outcomeChipActive]}
+                                onPress={() => setStageOutcome(opt)}
+                              >
+                                <Text style={[styles.outcomeChipText, act && styles.outcomeChipTextActive]}>
+                                  {opt}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      </>
+                    )}
+
                     <Text style={styles.modalLabel}>
                       {isZh ? '完工 / 交接留痕备注（写入 AuditLog）' : 'Комментарий к этапу (в журнал аудита)'}
                     </Text>
@@ -573,7 +700,10 @@ export const OrderDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ 
                     <Pressable
                       style={[styles.modalConfirmBtn, submitting && { opacity: 0.6 }]}
                       disabled={submitting}
-                      onPress={() => handleCompleteStage(confirmStage, stageNote)}
+                      onPress={() => {
+                        const composed = [stageOutcome, stageNote.trim()].filter(Boolean).join(' · ');
+                        handleCompleteStage(confirmStage, composed);
+                      }}
                     >
                       {submitting ? (
                         <ActivityIndicator size="small" color="#FFFFFF" />
@@ -640,9 +770,14 @@ const styles = StyleSheet.create({
   gateTitleOk: { color: THEME.colors.primary },
   gateTitleWarn: { color: '#B45309' },
   gateDesc: { fontSize: 11.5, color: THEME.colors.textSecondary, lineHeight: 16 },
-  gateJumpBtn: { alignSelf: 'flex-start', marginTop: 4, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 8, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: THEME.colors.primary },
+  gateBtnRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
+  gateJumpBtn: { alignSelf: 'flex-start', paddingHorizontal: 11, paddingVertical: 6, borderRadius: 8, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: THEME.colors.primary },
   gateJumpBtnWarn: { backgroundColor: '#D97706', borderColor: '#D97706' },
   gateJumpText: { fontSize: 12, fontWeight: '700', color: THEME.colors.primary },
+  outcomeChip: { backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
+  outcomeChipActive: { backgroundColor: THEME.colors.highlightBg, borderColor: THEME.colors.primary, borderWidth: 1.5 },
+  outcomeChipText: { fontSize: 11.5, fontWeight: '700', color: THEME.colors.textSecondary },
+  outcomeChipTextActive: { color: THEME.colors.primary },
   modalLabel: { fontSize: 12, fontWeight: '700', color: THEME.colors.text },
   quickChipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   quickNoteChip: { backgroundColor: THEME.colors.background, borderWidth: 1, borderColor: THEME.colors.border, borderRadius: 8, paddingHorizontal: 9, paddingVertical: 5 },
