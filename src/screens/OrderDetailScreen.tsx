@@ -393,8 +393,21 @@ export const OrderDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ 
         noteText.trim() || (isZh ? st.zh : st.ru)
       );
     } catch (err: any) {
-      const msg = err?.response?.data?.detail || (isZh ? '当前角色无权推进此阶段或前置条件未满足' : 'Нет прав или не выполнены условия этапа');
-      feedback.toast('error', isZh ? '无法推进阶段' : 'Ограничение этапа', localizeApiMessage(String(msg), lang));
+      const httpStatus = err?.response?.status;
+      const rawDetail = String(err?.response?.data?.detail || '');
+      if (httpStatus === 409 || /already completed/i.test(rawDetail)) {
+        setCompletedOverrides((prev) => (prev.includes(st.code) ? prev : [...prev, st.code]));
+        setConfirmStage(null);
+        await refreshLiveData();
+        feedback.toast(
+          'info',
+          isZh ? '该阶段已完成' : 'Этап уже завершён',
+          isZh ? '后端已自动完成该阶段归档，已同步最新状态' : 'Статус этапа обновлён с сервера'
+        );
+        return;
+      }
+      const msg = rawDetail || (isZh ? '当前角色无权推进此阶段或前置条件未满足' : 'Нет прав или не выполнены условия этапа');
+      feedback.toast('error', isZh ? '无法推进阶段' : 'Ограничение этапа', localizeApiMessage(msg, lang));
     } finally {
       setBusyStage(null);
     }
@@ -464,7 +477,8 @@ export const OrderDetailScreen: React.FC<{ navigation: any; route?: any }> = ({ 
 
         {tab === 'stages' &&
           STAGE_DEFS.map((st) => {
-            const isDone = st.idx < order.stageCurrent || completedOverrides.includes(st.code);
+            const allStagesCompleted = order.progress >= 1;
+            const isDone = allStagesCompleted || st.idx < order.stageCurrent || completedOverrides.includes(st.code);
             const isCur = !isDone && st.idx === order.stageCurrent;
             const isBusy = busyStage === st.code;
             const canActThisStage = st.allowedRoles.includes(role);
