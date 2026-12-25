@@ -544,8 +544,11 @@ export const ScannerScreen: React.FC = () => {
         {scanMode === 'camera' && !autoBind && Boolean(code) && (
           <View style={[styles.card, { borderColor: THEME.colors.primary, borderWidth: 1.5 }]}>
             <View style={styles.rowBetween}>
-              <Text style={{ color: THEME.colors.success, fontWeight: '700', fontSize: 12.5 }}>
-                ✓ {codeFormat} · {isZh ? '已稳定识别，请核对后绑定' : 'Код распознан, подтвердите'}
+              <Text
+                style={{ color: THEME.colors.success, fontWeight: '700', fontSize: 12.5, flex: 1 }}
+                numberOfLines={1}
+              >
+                ✓ {codeFormat} · {isZh ? '已稳定识别' : 'Распознан'}
               </Text>
               <StatusPill label={selectedOrderNo} variant="primary" />
             </View>
