@@ -204,7 +204,10 @@ export const tradeApi = {
     return res.data;
   },
 
-  async completeOrderStage(orderId: number, payload: { stage_code: string; actual_date?: string; note?: string }) {
+  async completeOrderStage(
+    orderId: number,
+    payload: { stage_code: string; actual_date?: string; note?: string; photo_url?: string }
+  ) {
     const res = await apiClient.post(`/orders/${orderId}/stages/${payload.stage_code}/complete/`, payload);
     return res.data;
   },
