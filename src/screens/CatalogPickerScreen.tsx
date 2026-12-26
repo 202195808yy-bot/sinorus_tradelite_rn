@@ -8,6 +8,7 @@ import {
   StyleSheet,
   RefreshControl,
   Image,
+  Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HeaderBar } from '../components/HeaderBar';
@@ -15,6 +16,7 @@ import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
 import { CATEGORIES, TRANSPORT_META } from '../data/mockData';
 import { THEME } from '../theme/theme';
+import { CatalogSku } from '../types/models';
 import { RBAC } from '../utils/rbac';
 
 type SortKey = 'default' | 'price_asc' | 'lead_asc' | 'moq_asc';
@@ -39,8 +41,8 @@ export const CatalogPickerScreen: React.FC<{ navigation: any }> = ({ navigation 
   const [parentCat, setParentCat] = useState<string>('ALL');
   const [subCat, setSubCat] = useState<string>('ALL');
   const [sortBy, setSortBy] = useState<SortKey>('default');
+  const [detailSku, setDetailSku] = useState<CatalogSku | null>(null);
 
-  // Dynamically build 2-level categories from live catalogSkus (with fallback names from CATEGORIES)
   const level1Cats = useMemo(() => {
     const map = new Map<string, { code: string; zh: string; ru: string; count: number }>();
     catalogSkus.forEach((sku) => {
@@ -103,15 +105,9 @@ export const CatalogPickerScreen: React.FC<{ navigation: any }> = ({ navigation 
       return okParent && okSub && okQuery;
     });
 
-    if (sortBy === 'price_asc') {
-      return [...list].sort((a, b) => a.refPriceCny - b.refPriceCny);
-    }
-    if (sortBy === 'lead_asc') {
-      return [...list].sort((a, b) => (a.leadDays ?? 14) - (b.leadDays ?? 14));
-    }
-    if (sortBy === 'moq_asc') {
-      return [...list].sort((a, b) => a.moq - b.moq);
-    }
+    if (sortBy === 'price_asc') return [...list].sort((a, b) => a.refPriceCny - b.refPriceCny);
+    if (sortBy === 'lead_asc') return [...list].sort((a, b) => (a.leadDays ?? 14) - (b.leadDays ?? 14));
+    if (sortBy === 'moq_asc') return [...list].sort((a, b) => a.moq - b.moq);
     return list;
   }, [catalogSkus, query, parentCat, subCat, sortBy]);
 
@@ -122,6 +118,17 @@ export const CatalogPickerScreen: React.FC<{ navigation: any }> = ({ navigation 
     { k: 'moq_asc', zh: 'MOQ 最低', ru: 'MOQ ↑' },
   ];
 
+  const openCustomRfq = () => {
+    navigation.navigate('CreateRFQ', {
+      customMode: true,
+      initialTitle: query.trim(),
+      initialCategory: parentCat !== 'ALL' ? parentCat : 'CUSTOM',
+    });
+  };
+
+  const selectedMoqTotalCny = Math.round((selectedSku.refPriceCny || 0) * (selectedSku.moq || 1));
+  const selectedMoqTotalRub = Math.round(selectedMoqTotalCny * fxRates.cnyToRub);
+
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
       <HeaderBar title={isZh ? '中俄商品目录库' : 'Каталог товаров'} onBack={() => navigation.goBack()} />
@@ -131,34 +138,42 @@ export const CatalogPickerScreen: React.FC<{ navigation: any }> = ({ navigation 
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={refreshLiveData} />}
       >
-        {/* Search Bar */}
+        {/* Compact Search + Custom RFQ Entry */}
         <View style={styles.searchRow}>
-          <TextInput
-            style={styles.searchInput}
-            value={query}
-            onChangeText={setQuery}
-            placeholder={isZh ? '🔍 搜索商品名、HS 编码、供应商或规格…' : '🔍 Название, ТН ВЭД, поставщик…'}
-            placeholderTextColor={THEME.colors.textSecondary}
-          />
-          {query.length > 0 && (
-            <Pressable style={styles.clearBtn} onPress={() => setQuery('')}>
-              <Text style={styles.clearBtnText}>✕</Text>
+          <View style={styles.searchWrap}>
+            <TextInput
+              style={styles.searchInput}
+              value={query}
+              onChangeText={setQuery}
+              placeholder={isZh ? '🔍 搜商品名、HS 编码、供应商…' : '🔍 Товар, ТН ВЭД, поставщик…'}
+              placeholderTextColor={THEME.colors.textSecondary}
+            />
+            {query.length > 0 && (
+              <Pressable style={styles.clearBtn} onPress={() => setQuery('')}>
+                <Text style={styles.clearBtnText}>✕</Text>
+              </Pressable>
+            )}
+          </View>
+          {canCreateRfq && (
+            <Pressable style={styles.customTopBtn} onPress={openCustomRfq}>
+              <Text style={styles.customTopBtnText}>{isZh ? '+ 非标' : '+ Свой'}</Text>
             </Pressable>
           )}
         </View>
 
-        {/* Live Catalog Status + FX Reference */}
+        {/* Minimal Live Status + FX Strip */}
         <View style={styles.metaBar}>
           <Text style={styles.metaText}>
             {apiOnline
-              ? isZh ? `● 已同步后端商品库 (${catalogSkus.length} SKU)` : `● Каталог Django API (${catalogSkus.length} SKU)`
-              : isZh ? `● 本地目录模板 (${catalogSkus.length} SKU)` : `● Локальный каталог (${catalogSkus.length} SKU)`}
+              ? isZh ? `● 已同步后端 (${catalogSkus.length} SKU)` : `● Django API (${catalogSkus.length} SKU)`
+              : isZh ? `● 本地目录 (${catalogSkus.length} SKU)` : `● Локальный (${catalogSkus.length} SKU)`}
           </Text>
-          <Text style={styles.fxMini}>1 ¥ = {fxRates.cnyToRub.toFixed(2)} ₽</Text>
+          <Pressable onPress={() => navigation.navigate('FXCenter')}>
+            <Text style={styles.fxMini}>1 ¥ = {fxRates.cnyToRub.toFixed(2)} ₽ →</Text>
+          </Pressable>
         </View>
 
-        {/* Level 1 Categories */}
-        <Text style={styles.sectionLabel}>{isZh ? '一级商品大类' : 'Категории (Уровень 1)'}</Text>
+        {/* Level 1 Categories (no redundant header line) */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
           <Pressable
             style={[styles.chip, parentCat === 'ALL' && styles.chipActive]}
@@ -190,34 +205,31 @@ export const CatalogPickerScreen: React.FC<{ navigation: any }> = ({ navigation 
           })}
         </ScrollView>
 
-        {/* Level 2 Subcategories */}
+        {/* Level 2 Subcategories (only when parent selected) */}
         {level2Cats.length > 0 && (
-          <>
-            <Text style={styles.sectionLabel}>{isZh ? '二级细分类目' : 'Подкатегории (Уровень 2)'}</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-              <Pressable style={[styles.subChip, subCat === 'ALL' && styles.subChipActive]} onPress={() => setSubCat('ALL')}>
-                <Text style={[styles.subChipText, subCat === 'ALL' && styles.subChipTextActive]}>
-                  {isZh ? '全部子类' : 'Все'}
-                </Text>
-              </Pressable>
-              {level2Cats.map((sc) => {
-                const act = subCat === sc.code;
-                return (
-                  <Pressable key={sc.code} style={[styles.subChip, act && styles.subChipActive]} onPress={() => setSubCat(sc.code)}>
-                    <Text style={[styles.subChipText, act && styles.subChipTextActive]}>
-                      {isZh ? `${sc.zh} (${sc.count})` : `${sc.ru} (${sc.count})`}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+            <Pressable style={[styles.subChip, subCat === 'ALL' && styles.subChipActive]} onPress={() => setSubCat('ALL')}>
+              <Text style={[styles.subChipText, subCat === 'ALL' && styles.subChipTextActive]}>
+                {isZh ? '全部子类' : 'Все подкатегории'}
+              </Text>
+            </Pressable>
+            {level2Cats.map((sc) => {
+              const act = subCat === sc.code;
+              return (
+                <Pressable key={sc.code} style={[styles.subChip, act && styles.subChipActive]} onPress={() => setSubCat(sc.code)}>
+                  <Text style={[styles.subChipText, act && styles.subChipTextActive]}>
+                    {isZh ? `${sc.zh} (${sc.count})` : `${sc.ru} (${sc.count})`}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
         )}
 
-        {/* Sort Bar */}
+        {/* Compact Sort Bar */}
         <View style={styles.sortRow}>
           <Text style={styles.countText}>
-            {isZh ? `匹配 ${filteredSkus.length} 项` : `Найдено: ${filteredSkus.length}`}
+            {isZh ? `${filteredSkus.length} 项` : `Найдено: ${filteredSkus.length}`}
           </Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
             {sortOptions.map((opt) => {
@@ -253,7 +265,7 @@ export const CatalogPickerScreen: React.FC<{ navigation: any }> = ({ navigation 
             <Text style={styles.emptyText}>
               {canCreateRfq
                 ? isZh
-                  ? '中俄跨境支持非标品与 OEM 定制采购，可直接填写品名与规格发起自定义询价，推送给平台供应商报价。'
+                  ? '中俄跨境支持非标品与 OEM 定制采购，可直接填写品名、单位与规格发起自定义询价，推送给平台供应商报价。'
                   : 'Поддерживается нестандартный и OEM-закуп: создайте свой запрос RFQ — поставщики рассчитают цену.'
                 : canSubmitOffer
                   ? isZh
@@ -265,16 +277,7 @@ export const CatalogPickerScreen: React.FC<{ navigation: any }> = ({ navigation 
             </Text>
             <View style={styles.emptyActions}>
               {canCreateRfq && (
-                <Pressable
-                  style={styles.emptyPrimaryBtn}
-                  onPress={() =>
-                    navigation.navigate('CreateRFQ', {
-                      customMode: true,
-                      initialTitle: query.trim(),
-                      initialCategory: parentCat !== 'ALL' ? parentCat : 'CUSTOM',
-                    })
-                  }
-                >
+                <Pressable style={styles.emptyPrimaryBtn} onPress={openCustomRfq}>
                   <Text style={styles.emptyPrimaryBtnText}>
                     {query.trim()
                       ? isZh
@@ -315,92 +318,97 @@ export const CatalogPickerScreen: React.FC<{ navigation: any }> = ({ navigation 
         ) : (
           <>
             {filteredSkus.map((sku) => {
-            const isSelected = selectedSku.id === sku.id;
-            const tm = TRANSPORT_META[sku.recommendedMode];
-            const rubPrice = Math.round(sku.refPriceCny * fxRates.cnyToRub);
-            const specs = isZh ? sku.specsZh : sku.specsRu;
-            const supplier = isZh ? sku.supplierZh || sku.originZh : sku.supplierRu || sku.originRu;
-            return (
-              <Pressable
-                key={sku.id}
-                style={[styles.card, isSelected && styles.cardSelected]}
-                onPress={() => setSelectedSku(sku)}
-              >
-                <View style={styles.cardTopRow}>
-                  {sku.photoUrl ? (
-                    <Image source={{ uri: sku.photoUrl }} style={styles.thumb} />
-                  ) : (
-                    <View style={styles.thumbPlaceholder}>
-                      <Text style={{ fontSize: 20 }}>{tm.icon}</Text>
-                    </View>
-                  )}
-                  <View style={{ flex: 1, gap: 3 }}>
-                    <View style={styles.rowBetween}>
-                      <Text style={styles.codeText} numberOfLines={1}>
-                        {sku.code} · {isZh ? `HS ${sku.hsCode}` : `ТН ВЭД ${sku.hsCode}`}
+              const isSelected = selectedSku.id === sku.id;
+              const tm = TRANSPORT_META[sku.recommendedMode];
+              const rubPrice = Math.round(sku.refPriceCny * fxRates.cnyToRub);
+              const moqBudgetCny = Math.round(sku.refPriceCny * (sku.moq || 1));
+              const specs = isZh ? sku.specsZh : sku.specsRu;
+              const supplier = isZh ? sku.supplierZh || sku.originZh : sku.supplierRu || sku.originRu;
+              return (
+                <Pressable
+                  key={sku.id}
+                  style={[styles.card, isSelected && styles.cardSelected]}
+                  onPress={() => setSelectedSku(sku)}
+                >
+                  <View style={styles.cardTopRow}>
+                    {sku.photoUrl ? (
+                      <Image source={{ uri: sku.photoUrl }} style={styles.thumb} />
+                    ) : (
+                      <View style={styles.thumbPlaceholder}>
+                        <Text style={{ fontSize: 22 }}>{tm.icon}</Text>
+                      </View>
+                    )}
+                    <View style={{ flex: 1, gap: 3 }}>
+                      <View style={styles.rowBetween}>
+                        <Text style={styles.codeText} numberOfLines={1}>
+                          {sku.code} · {isZh ? `HS ${sku.hsCode}` : `ТН ВЭД ${sku.hsCode}`}
+                        </Text>
+                        <StatusPill
+                          label={
+                            sku.leadDays
+                              ? isZh ? `交期 ${sku.leadDays} 天` : `${sku.leadDays} дн.`
+                              : isZh ? `现货 ${sku.factoriesCount} 厂` : `${sku.factoriesCount} фабр.`
+                          }
+                          variant={isSelected ? 'primary' : 'success'}
+                        />
+                      </View>
+                      <Text style={styles.title} numberOfLines={1}>
+                        {isZh ? sku.titleZh : sku.titleRu}
                       </Text>
-                      <StatusPill
-                        label={
-                          sku.leadDays
-                            ? isZh ? `交期 ${sku.leadDays} 天` : `${sku.leadDays} дн.`
-                            : isZh ? `现货 ${sku.factoriesCount} 厂` : `${sku.factoriesCount} фабр.`
-                        }
-                        variant={isSelected ? 'primary' : 'success'}
-                      />
+                      <Text style={styles.altTitle} numberOfLines={1}>
+                        {isZh ? sku.titleRu : sku.titleZh}
+                      </Text>
+                      <Text style={styles.supplierText} numberOfLines={1}>
+                        🏭 {supplier}
+                        {sku.qualityGrade ? ` · ${sku.qualityGrade}` : ''}
+                      </Text>
                     </View>
-                    <Text style={styles.title} numberOfLines={2}>
-                      {isZh ? sku.titleZh : sku.titleRu}
+                  </View>
+
+                  {Boolean(specs) && (
+                    <Text style={styles.specsText} numberOfLines={2}>
+                      {specs}
                     </Text>
-                    <Text style={styles.supplierText} numberOfLines={1}>
-                      🏭 {supplier}
-                      {sku.qualityGrade ? ` · ${sku.qualityGrade}` : ''}
+                  )}
+
+                  <View style={styles.priceRow}>
+                    <Text style={styles.price}>
+                      ¥ {sku.refPriceCny.toLocaleString('en-US')} / {isZh ? sku.unitZh : sku.unitRu}
+                    </Text>
+                    <Text style={styles.rubPrice}>≈ {rubPrice.toLocaleString('en-US')} ₽</Text>
+                    <Text style={styles.moqText}>
+                      MOQ {sku.moq} · {isZh ? `起订约 ¥${moqBudgetCny.toLocaleString('en-US')}` : `от ¥${moqBudgetCny.toLocaleString('en-US')}`}
                     </Text>
                   </View>
-                </View>
 
-                {Boolean(specs) && (
-                  <Text style={styles.specsText} numberOfLines={2}>
-                    {specs}
-                  </Text>
-                )}
-
-                <View style={styles.priceRow}>
-                  <Text style={styles.price}>
-                    ¥ {sku.refPriceCny.toLocaleString('en-US')} / {isZh ? sku.unitZh : sku.unitRu}
-                  </Text>
-                  <Text style={styles.rubPrice}>
-                    ≈ {rubPrice.toLocaleString('en-US')} ₽
-                  </Text>
-                  <Text style={styles.moqText}>
-                    MOQ {sku.moq} {isZh ? sku.unitZh : sku.unitRu}
-                  </Text>
-                </View>
-
-                <Text style={styles.transportHint}>
-                  {tm.icon} {isZh ? `推荐运输：${tm.zh}` : `Реком. транспорт: ${tm.ru}`}
-                </Text>
-              </Pressable>
-            );
-          })}
+                  <View style={styles.cardFooter}>
+                    <Text style={styles.transportHint} numberOfLines={1}>
+                      {tm.icon} {isZh ? `推荐：${tm.zh} (${tm.daysZh})` : `${tm.ru} (${tm.daysRu})`}
+                    </Text>
+                    <Pressable
+                      style={styles.detailPill}
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        setSelectedSku(sku);
+                        setDetailSku(sku);
+                      }}
+                    >
+                      <Text style={styles.detailPillText}>{isZh ? '双语详情 →' : 'Подробнее →'}</Text>
+                    </Pressable>
+                  </View>
+                </Pressable>
+              );
+            })}
 
             {canCreateRfq && (
-              <Pressable
-                style={styles.customBanner}
-                onPress={() =>
-                  navigation.navigate('CreateRFQ', {
-                    customMode: true,
-                    initialTitle: query.trim(),
-                    initialCategory: parentCat !== 'ALL' ? parentCat : 'CUSTOM',
-                  })
-                }
-              >
+              <Pressable style={styles.customBanner} onPress={openCustomRfq}>
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text style={styles.customBannerTitle}>
                     {isZh ? '没找到想要的商品或规格？' : 'Не нашли нужный товар или параметры?'}
                   </Text>
                   <Text style={styles.customBannerSub}>
                     {isZh
-                      ? '支持目录外非标品 / OEM 定制，自由填写品名、单位与 HS 编码发起询价'
+                      ? '支持目录外非标品 / OEM 定制，自由填写品名、自定义单位与 HS 编码发起询价'
                       : 'Создайте нестандартный RFQ: укажите название, единицу и ТН ВЭД'}
                   </Text>
                 </View>
@@ -411,72 +419,170 @@ export const CatalogPickerScreen: React.FC<{ navigation: any }> = ({ navigation 
         )}
       </ScrollView>
 
-      {/* Sticky Bottom Action Bar (Role-Aware: R1 -> CreateRFQ, R2 -> SupplierQuote) */}
+      {/* Clean Uncluttered Sticky Bottom Action Bar */}
       <View style={styles.bottomBar}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.selectedLabel}>
-            {canCreateRfq
-              ? isZh ? '已选询价商品' : 'Выбранный SKU'
-              : isZh ? '当前目录商品 (HS / ТН ВЭД)' : 'Товар каталога (ТН ВЭД)'}
-          </Text>
           <Text style={styles.selectedTitle} numberOfLines={1}>
             {isZh ? selectedSku.titleZh : selectedSku.titleRu}
           </Text>
+          <Text style={styles.selectedSub} numberOfLines={1}>
+            {isZh
+              ? `起订 ${selectedSku.moq} ${selectedSku.unitZh} · 约 ¥${selectedMoqTotalCny.toLocaleString('en-US')} (≈ ${selectedMoqTotalRub.toLocaleString('ru-RU')} ₽)`
+              : `MOQ ${selectedSku.moq} ${selectedSku.unitRu} · ≈ ¥${selectedMoqTotalCny.toLocaleString('en-US')}`}
+          </Text>
         </View>
         {canCreateRfq ? (
-          <View style={styles.bottomActions}>
-            <Pressable
-              style={styles.secondaryBtn}
-              onPress={() =>
-                navigation.navigate('CreateRFQ', {
-                  customMode: true,
-                  initialTitle: query.trim(),
-                  initialCategory: parentCat !== 'ALL' ? parentCat : 'CUSTOM',
-                })
-              }
-            >
-              <Text style={styles.secondaryBtnText}>{isZh ? '+ 自定义' : '+ Свой'}</Text>
-            </Pressable>
-            <Pressable style={styles.primaryBtn} onPress={() => navigation.navigate('CreateRFQ', { customMode: false })}>
-              <Text style={styles.primaryBtnText}>{isZh ? '发起询价 →' : 'Создать RFQ →'}</Text>
-            </Pressable>
-          </View>
+          <Pressable style={styles.primaryBtn} onPress={() => navigation.navigate('CreateRFQ', { customMode: false })}>
+            <Text style={styles.primaryBtnText}>{isZh ? '发起询价 →' : 'Создать RFQ →'}</Text>
+          </Pressable>
         ) : canSubmitOffer ? (
           <Pressable style={styles.primaryBtn} onPress={() => navigation.navigate('SupplierQuote')}>
             <Text style={styles.primaryBtnText}>{isZh ? '去提交报价 →' : 'Подать оффер →'}</Text>
           </Pressable>
         ) : null}
       </View>
+
+      {/* Bilingual SKU Detail Preview Modal */}
+      <Modal
+        visible={Boolean(detailSku)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setDetailSku(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          {detailSku && (() => {
+            const dTm = TRANSPORT_META[detailSku.recommendedMode];
+            const unitRub = Math.round(detailSku.refPriceCny * fxRates.cnyToRub);
+            const totalCny = Math.round(detailSku.refPriceCny * (detailSku.moq || 1));
+            const totalRub = Math.round(totalCny * fxRates.cnyToRub);
+            return (
+              <View style={styles.modalCard}>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.modalHeaderTitle}>
+                    📦 {isZh ? '商品双语详情与起订测算' : 'Карточка товара (RU / ZH)'}
+                  </Text>
+                  <Pressable onPress={() => setDetailSku(null)}>
+                    <Text style={styles.clearBtnText}>✕</Text>
+                  </Pressable>
+                </View>
+
+                <View style={styles.modalHero}>
+                  {detailSku.photoUrl ? (
+                    <Image source={{ uri: detailSku.photoUrl }} style={styles.modalThumb} />
+                  ) : (
+                    <View style={[styles.thumbPlaceholder, { width: 68, height: 68 }]}>
+                      <Text style={{ fontSize: 28 }}>{dTm.icon}</Text>
+                    </View>
+                  )}
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <Text style={styles.codeText}>
+                      {detailSku.code} · {isZh ? `HS ${detailSku.hsCode}` : `ТН ВЭД ${detailSku.hsCode}`}
+                    </Text>
+                    <Text style={styles.modalSkuZh}>{detailSku.titleZh}</Text>
+                    <Text style={styles.modalSkuRu}>{detailSku.titleRu}</Text>
+                  </View>
+                </View>
+
+                <View style={styles.detailGrid}>
+                  <View style={styles.detailCell}>
+                    <Text style={styles.detailCellLabel}>{isZh ? '参考单价' : 'Цена за ед.'}</Text>
+                    <Text style={styles.detailCellVal}>
+                      ¥ {detailSku.refPriceCny.toLocaleString('en-US')} / {isZh ? detailSku.unitZh : detailSku.unitRu}
+                    </Text>
+                    <Text style={styles.detailCellSub}>≈ {unitRub.toLocaleString('ru-RU')} ₽</Text>
+                  </View>
+                  <View style={styles.detailCell}>
+                    <Text style={styles.detailCellLabel}>{isZh ? `起订预算 (MOQ ${detailSku.moq})` : `Бюджет MOQ (${detailSku.moq})`}</Text>
+                    <Text style={[styles.detailCellVal, { color: THEME.colors.primary }]}>
+                      ¥ {totalCny.toLocaleString('en-US')}
+                    </Text>
+                    <Text style={styles.detailCellSub}>≈ {totalRub.toLocaleString('ru-RU')} ₽</Text>
+                  </View>
+                </View>
+
+                <View style={styles.infoList}>
+                  <Text style={styles.infoRow}>
+                    🏭 {isZh ? '推荐厂商：' : 'Поставщик: '}
+                    {isZh ? detailSku.supplierZh || detailSku.originZh : detailSku.supplierRu || detailSku.originRu}
+                    {detailSku.qualityGrade ? ` (${detailSku.qualityGrade})` : ''}
+                  </Text>
+                  <Text style={styles.infoRow}>
+                    {dTm.icon} {isZh
+                      ? `推荐物流：${dTm.zh} · ${dTm.daysZh} · 需 ${dTm.docLabelZh}`
+                      : `Логистика: ${dTm.ru} · ${dTm.daysRu} · ${dTm.docLabelRu}`}
+                  </Text>
+                  {Boolean(isZh ? detailSku.specsZh : detailSku.specsRu) && (
+                    <Text style={styles.infoRow}>
+                      📋 {isZh ? detailSku.specsZh : detailSku.specsRu}
+                    </Text>
+                  )}
+                </View>
+
+                <View style={styles.modalActions}>
+                  <Pressable style={styles.modalCancelBtn} onPress={() => setDetailSku(null)}>
+                    <Text style={styles.modalCancelText}>{isZh ? '关闭' : 'Закрыть'}</Text>
+                  </Pressable>
+                  {canCreateRfq && (
+                    <Pressable
+                      style={styles.modalPrimaryBtn}
+                      onPress={() => {
+                        setSelectedSku(detailSku);
+                        setDetailSku(null);
+                        navigation.navigate('CreateRFQ', { customMode: false });
+                      }}
+                    >
+                      <Text style={styles.primaryBtnText}>{isZh ? '以此商品发起询价 →' : 'Создать RFQ →'}</Text>
+                    </Pressable>
+                  )}
+                  {!canCreateRfq && canSubmitOffer && (
+                    <Pressable
+                      style={styles.modalPrimaryBtn}
+                      onPress={() => {
+                        setSelectedSku(detailSku);
+                        setDetailSku(null);
+                        navigation.navigate('SupplierQuote');
+                      }}
+                    >
+                      <Text style={styles.primaryBtnText}>{isZh ? '去报价池提交报价 →' : 'Подать оффер →'}</Text>
+                    </Pressable>
+                  )}
+                </View>
+              </View>
+            );
+          })()}
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: THEME.colors.background },
-  body: { padding: 16, gap: 10, paddingBottom: 24 },
-  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  searchInput: {
+  body: { padding: 14, gap: 9, paddingBottom: 24 },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  searchWrap: {
     flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
     backgroundColor: THEME.colors.surface,
     borderWidth: 1,
     borderColor: THEME.colors.border,
     borderRadius: 11,
-    paddingHorizontal: 14,
-    minHeight: 44,
-    fontSize: 13.5,
-    color: THEME.colors.text,
   },
-  clearBtn: {
-    width: 36,
-    height: 44,
-    borderRadius: 10,
-    backgroundColor: THEME.colors.surface,
+  searchInput: { flex: 1, paddingHorizontal: 12, minHeight: 42, fontSize: 13.5, color: THEME.colors.text },
+  clearBtn: { paddingHorizontal: 10, minHeight: 42, justifyContent: 'center' },
+  clearBtnText: { fontSize: 14, fontWeight: '700', color: THEME.colors.textSecondary },
+  customTopBtn: {
+    minHeight: 42,
+    paddingHorizontal: 12,
+    borderRadius: 11,
+    backgroundColor: THEME.colors.highlightBg,
     borderWidth: 1,
-    borderColor: THEME.colors.border,
+    borderColor: THEME.colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  clearBtnText: { fontSize: 14, fontWeight: '700', color: THEME.colors.textSecondary },
+  customTopBtnText: { fontSize: 12.5, fontWeight: '800', color: THEME.colors.primary },
   metaBar: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -484,24 +590,12 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.colors.highlightBg,
     borderRadius: 9,
     paddingHorizontal: 11,
-    paddingVertical: 7,
+    paddingVertical: 6,
   },
   metaText: { fontSize: 11.5, fontWeight: '700', color: THEME.colors.primary },
   fxMini: { fontSize: 11.5, fontWeight: '800', color: THEME.colors.primary },
-  sectionLabel: { fontSize: 12, fontWeight: '700', color: THEME.colors.textSecondary, marginTop: 2 },
-  chipRow: { gap: 8, paddingVertical: 2 },
+  chipRow: { gap: 7, paddingVertical: 1 },
   chip: {
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-    borderRadius: 999,
-    backgroundColor: THEME.colors.surface,
-    borderWidth: 1,
-    borderColor: THEME.colors.border,
-  },
-  chipActive: { backgroundColor: THEME.colors.primary, borderColor: THEME.colors.primary },
-  chipText: { fontSize: 12.5, fontWeight: '600', color: THEME.colors.textSecondary },
-  chipTextActive: { color: THEME.colors.onPrimary },
-  subChip: {
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 999,
@@ -509,8 +603,19 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: THEME.colors.border,
   },
+  chipActive: { backgroundColor: THEME.colors.primary, borderColor: THEME.colors.primary },
+  chipText: { fontSize: 12, fontWeight: '600', color: THEME.colors.textSecondary },
+  chipTextActive: { color: THEME.colors.onPrimary },
+  subChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
   subChipActive: { backgroundColor: THEME.colors.highlightBg, borderColor: THEME.colors.primary },
-  subChipText: { fontSize: 12, fontWeight: '600', color: THEME.colors.textSecondary },
+  subChipText: { fontSize: 11.5, fontWeight: '600', color: THEME.colors.textSecondary },
   subChipTextActive: { color: THEME.colors.primary },
   sortRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   countText: { fontSize: 12, fontWeight: '700', color: THEME.colors.textSecondary },
@@ -577,15 +682,15 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: THEME.colors.border,
     borderRadius: 14,
-    padding: 13,
+    padding: 12,
     gap: 6,
   },
   cardSelected: { backgroundColor: THEME.colors.highlightBg, borderColor: THEME.colors.primary, borderWidth: 1.6 },
   cardTopRow: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
-  thumb: { width: 58, height: 58, borderRadius: 10, backgroundColor: THEME.colors.background },
+  thumb: { width: 60, height: 60, borderRadius: 10, backgroundColor: THEME.colors.background },
   thumbPlaceholder: {
-    width: 58,
-    height: 58,
+    width: 60,
+    height: 60,
     borderRadius: 10,
     backgroundColor: THEME.colors.background,
     borderWidth: 1,
@@ -596,44 +701,94 @@ const styles = StyleSheet.create({
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 },
   codeText: { fontSize: 11, fontWeight: '700', color: THEME.colors.primary, flex: 1 },
   title: { fontSize: 14, fontWeight: '800', color: THEME.colors.text },
+  altTitle: { fontSize: 11, color: THEME.colors.textSecondary },
   supplierText: { fontSize: 11.5, color: THEME.colors.textSecondary },
   specsText: { fontSize: 11.5, color: THEME.colors.textSecondary, lineHeight: 16 },
   priceRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' },
   price: { fontSize: 14, fontWeight: '800', color: THEME.colors.primary },
   rubPrice: { fontSize: 12, fontWeight: '700', color: THEME.colors.success },
-  moqText: { fontSize: 11.5, fontWeight: '600', color: THEME.colors.textSecondary },
-  transportHint: { fontSize: 11.5, fontWeight: '600', color: THEME.colors.rail },
+  moqText: { fontSize: 11, fontWeight: '600', color: THEME.colors.textSecondary },
+  cardFooter: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+    paddingTop: 5,
+    borderTopWidth: 1,
+    borderTopColor: THEME.colors.border,
+  },
+  transportHint: { fontSize: 11.5, fontWeight: '600', color: THEME.colors.rail, flex: 1 },
+  detailPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 7,
+    backgroundColor: THEME.colors.background,
+    borderWidth: 1,
+    borderColor: THEME.colors.highlightBorder,
+  },
+  detailPillText: { fontSize: 11, fontWeight: '700', color: THEME.colors.primary },
   bottomBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingVertical: 11,
     backgroundColor: THEME.colors.surface,
     borderTopWidth: 1,
     borderTopColor: THEME.colors.border,
   },
-  selectedLabel: { fontSize: 10.5, fontWeight: '700', color: THEME.colors.textSecondary },
-  selectedTitle: { fontSize: 13.5, fontWeight: '800', color: THEME.colors.text, marginTop: 1 },
-  bottomActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  secondaryBtn: {
-    minHeight: 44,
-    borderRadius: 12,
-    backgroundColor: THEME.colors.highlightBg,
-    borderWidth: 1,
-    borderColor: THEME.colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-  },
-  secondaryBtnText: { color: THEME.colors.primary, fontSize: 12.5, fontWeight: '800' },
+  selectedTitle: { fontSize: 13.5, fontWeight: '800', color: THEME.colors.text },
+  selectedSub: { fontSize: 11, fontWeight: '600', color: THEME.colors.textSecondary, marginTop: 1 },
   primaryBtn: {
     minHeight: 44,
     borderRadius: 12,
     backgroundColor: THEME.colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 16,
+    paddingHorizontal: 18,
   },
   primaryBtnText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '800' },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.48)', justifyContent: 'center', padding: 18 },
+  modalCard: { backgroundColor: THEME.colors.surface, borderRadius: 16, padding: 16, gap: 11, borderWidth: 1, borderColor: THEME.colors.border },
+  modalHeaderTitle: { fontSize: 15, fontWeight: '800', color: THEME.colors.text, flex: 1 },
+  modalHero: { flexDirection: 'row', gap: 11, alignItems: 'center' },
+  modalThumb: { width: 68, height: 68, borderRadius: 11, backgroundColor: THEME.colors.background },
+  modalSkuZh: { fontSize: 14.5, fontWeight: '800', color: THEME.colors.text },
+  modalSkuRu: { fontSize: 12, color: THEME.colors.textSecondary },
+  detailGrid: { flexDirection: 'row', gap: 8 },
+  detailCell: {
+    flex: 1,
+    backgroundColor: THEME.colors.background,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    borderRadius: 11,
+    padding: 10,
+    gap: 2,
+  },
+  detailCellLabel: { fontSize: 10.5, fontWeight: '700', color: THEME.colors.textSecondary },
+  detailCellVal: { fontSize: 14, fontWeight: '800', color: THEME.colors.text },
+  detailCellSub: { fontSize: 11, fontWeight: '600', color: THEME.colors.success },
+  infoList: { backgroundColor: THEME.colors.highlightBg, borderRadius: 11, padding: 10, gap: 5 },
+  infoRow: { fontSize: 12, color: THEME.colors.text, lineHeight: 17 },
+  modalActions: { flexDirection: 'row', gap: 10, marginTop: 2 },
+  modalCancelBtn: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: 11,
+    backgroundColor: THEME.colors.background,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalCancelText: { fontSize: 13, fontWeight: '700', color: THEME.colors.textSecondary },
+  modalPrimaryBtn: {
+    flex: 1.6,
+    minHeight: 42,
+    borderRadius: 11,
+    backgroundColor: THEME.colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
 });
