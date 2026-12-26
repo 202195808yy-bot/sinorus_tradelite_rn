@@ -87,6 +87,7 @@ export const CreateRFQScreen: React.FC<{ navigation: any; route?: any }> = ({ na
     CUSTOM_CATEGORIES.some((c) => c.code === routeInitialCat) ? routeInitialCat : 'CUSTOM'
   );
   const [customUnit, setCustomUnit] = useState<string>('шт.');
+  const [customUnitText, setCustomUnitText] = useState<string>('');
   const [customHsCode, setCustomHsCode] = useState<string>('');
   const [customSpecs, setCustomSpecs] = useState<string>('');
   const [qty, setQty] = useState(routeCustom ? '100' : String(selectedSku.moq || 500));
@@ -159,11 +160,15 @@ export const CreateRFQScreen: React.FC<{ navigation: any; route?: any }> = ({ na
   const numQty = Math.max(1, parseInt(qty, 10) || (isCustom ? 1 : selectedSku.moq || 1));
   const approxRub = Math.round(numPrice * fxRates.cnyToRub).toLocaleString('ru-RU');
   const termInfo = INCOTERMS_META[incoterms];
+  const isManualUnit = customUnit === '__CUSTOM__';
   const activeUnitObj = CUSTOM_UNITS.find((u) => u.code === customUnit) || CUSTOM_UNITS[0];
+  const resolvedCustomUnit = isManualUnit ? (customUnitText.trim() || (isZh ? '自定义单位' : 'ед.')) : (isZh ? activeUnitObj.zh : activeUnitObj.ru);
   const activeUnitLabel = isCustom
-    ? isZh ? activeUnitObj.zh : activeUnitObj.ru
+    ? resolvedCustomUnit
     : isZh ? selectedSku.unitZh || 'kg' : selectedSku.unitRu || 'кг';
-  const apiUnitCode = isCustom ? activeUnitObj.code : selectedSku.unitRu || 'шт.';
+  const apiUnitCode = isCustom
+    ? (isManualUnit ? customUnitText.trim().slice(0, 12) : activeUnitObj.code)
+    : selectedSku.unitRu || 'шт.';
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
@@ -261,7 +266,25 @@ export const CreateRFQScreen: React.FC<{ navigation: any; route?: any }> = ({ na
                     </Pressable>
                   );
                 })}
+                <Pressable
+                  style={[styles.smallChip, isManualUnit && styles.smallChipActive]}
+                  onPress={() => setCustomUnit('__CUSTOM__')}
+                >
+                  <Text style={[styles.smallChipText, isManualUnit && styles.smallChipTextActive]}>
+                    {isZh ? '+ 自定义' : '+ Своя'}
+                  </Text>
+                </Pressable>
               </View>
+              {isManualUnit && (
+                <TextInput
+                  style={styles.input}
+                  value={customUnitText}
+                  onChangeText={setCustomUnitText}
+                  maxLength={12}
+                  placeholder={isZh ? '输入自定义单位，如：卷 / ㎡ / 升 / 托盘 / рул.' : 'Напр.: рул. / м² / л / палл. (до 12 симв.)'}
+                  placeholderTextColor={THEME.colors.textSecondary}
+                />
+              )}
             </>
           )}
 
@@ -384,8 +407,8 @@ export const CreateRFQScreen: React.FC<{ navigation: any; route?: any }> = ({ na
           <Text style={styles.transSub}>
             {isCustom
               ? isZh
-                ? `提交后系统将自动翻译自定义品名与规格并推送给中俄供应商 · ${numQty} ${activeUnitObj.ru} · ${TRANSPORT_META[mode].ru} · ${incoterms}`
-                : `После отправки система переведёт описание для поставщиков · ${numQty} ${activeUnitObj.zh} · ${TRANSPORT_META[mode].zh} · ${incoterms}`
+                ? `提交后系统将自动翻译自定义品名与规格并推送给中俄供应商 · ${numQty} ${isManualUnit ? resolvedCustomUnit : activeUnitObj.ru} · ${TRANSPORT_META[mode].ru} · ${incoterms}`
+                : `После отправки система переведёт описание для поставщиков · ${numQty} ${isManualUnit ? resolvedCustomUnit : activeUnitObj.zh} · ${TRANSPORT_META[mode].zh} · ${incoterms}`
               : isZh
                 ? `RU: ${selectedSku.titleRu} · ${numQty} ${selectedSku.unitRu || 'кг'} · ${TRANSPORT_META[mode].ru} · ${incoterms}`
                 : `ZH: ${selectedSku.titleZh} · ${numQty} ${selectedSku.unitZh || 'kg'} · ${TRANSPORT_META[mode].zh} · ${incoterms}`}
@@ -397,6 +420,10 @@ export const CreateRFQScreen: React.FC<{ navigation: any; route?: any }> = ({ na
           onPress={async () => {
             if (!itemName.trim() || numPrice <= 0) {
               feedback.toast('warning', isZh ? '请完善询价信息' : 'Заполните поля RFQ', isZh ? '请填写货物名称与有效目标总价' : 'Укажите товар и бюджет');
+              return;
+            }
+            if (isCustom && isManualUnit && !customUnitText.trim()) {
+              feedback.toast('warning', isZh ? '请填写自定义计量单位' : 'Укажите единицу измерения', isZh ? '例如：卷、㎡、升、托盘等' : 'Напр.: рул., м², л, палл.');
               return;
             }
             const titleParts = [itemName.trim()];
