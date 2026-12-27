@@ -30,6 +30,7 @@ import {
   reportIncidentThunk,
   restoreAllTodos as restoreAllTodosAction,
   setSelectedSku as setSelectedSkuAction,
+  setUnreadMessagesCount as setUnreadMessagesCountAction,
   submitPaymentProofThunk,
   toggleTodoDone as toggleTodoDoneAction,
   updateIncidentStatusThunk,
@@ -98,6 +99,8 @@ export function useApp() {
     documents: trade.documents,
     payments: trade.payments,
     threads: trade.threads,
+    unreadMessagesCount: trade.unreadMessagesCount,
+    setUnreadMessagesCount: (count: number) => dispatch(setUnreadMessagesCountAction(count)),
     pingServer: async (): Promise<boolean> => {
       const res = await dispatch(pingServerThunk()).unwrap();
       return res.online;

@@ -61,6 +61,7 @@ export interface TradeState {
   dashboard: DashboardSummary | null;
   completedTodoIds: string[];
   customTodos: CustomTodoItem[];
+  unreadMessagesCount: number;
   isLoading: boolean;
 }
 
@@ -85,6 +86,7 @@ const initialState: TradeState = {
   dashboard: null,
   completedTodoIds: [],
   customTodos: [],
+  unreadMessagesCount: 0,
   isLoading: false,
 };
 
@@ -654,6 +656,9 @@ const tradeSlice = createSlice({
       storage.saveCustomTodos(state.customTodos).catch(() => {});
       storage.saveCompletedTodos(state.completedTodoIds).catch(() => {});
     },
+    setUnreadMessagesCount(state, action: PayloadAction<number>) {
+      state.unreadMessagesCount = Math.max(0, action.payload);
+    },
   },
   extraReducers: (builder) => {
     builder
@@ -758,5 +763,6 @@ export const {
   restoreAllTodos,
   addCustomTodo,
   deleteCustomTodo,
+  setUnreadMessagesCount,
 } = tradeSlice.actions;
 export default tradeSlice.reducer;

@@ -30,7 +30,16 @@ interface SysNotification {
 }
 
 export const MessagesScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
-  const { lang, role, userDisplayName, threads: liveThreads, apiOnline, isSyncing, refreshLiveData } = useApp();
+  const {
+    lang,
+    role,
+    userDisplayName,
+    threads: liveThreads,
+    apiOnline,
+    isSyncing,
+    refreshLiveData,
+    setUnreadMessagesCount,
+  } = useApp();
   const isZh = lang === 'zh';
   const canChat = RBAC.canUseChat(role);
 
@@ -133,6 +142,10 @@ export const MessagesScreen: React.FC<{ navigation: any }> = ({ navigation }) =>
 
   const totalUnreadChats = effectiveThreads.reduce((s, t) => s + (t.unread || 0), 0);
   const totalUnreadNotifs = notifs.filter((n) => !n.isRead).length;
+
+  useEffect(() => {
+    setUnreadMessagesCount((canChat ? totalUnreadChats : 0) + totalUnreadNotifs);
+  }, [canChat, totalUnreadChats, totalUnreadNotifs, setUnreadMessagesCount]);
 
   const handleMarkNotifRead = async (n: SysNotification) => {
     if (!n.isRead) {
