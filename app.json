@@ -4,14 +4,21 @@
     "slug": "sinorus-tradelite-mobile",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#143B94"
+    },
     "android": {
       "package": "com.vlsu.sinorustradelite",
       "versionCode": 1,
       "usesCleartextTraffic": true,
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
-        "backgroundColor": "#1565C0"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#143B94"
       },
       "permissions": [
         "android.permission.CAMERA",
