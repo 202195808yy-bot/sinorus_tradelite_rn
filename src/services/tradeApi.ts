@@ -56,6 +56,31 @@ export interface LiveFxRates {
   updatedAt: string;
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function fnv1a32(input: string, seed: number): number {
+  let h = seed >>> 0;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h >>> 0;
+}
+
+export function toOperationUuid(rawId: string): string {
+  const clean = String(rawId || '').trim();
+  if (UUID_REGEX.test(clean)) return clean.toLowerCase();
+  const h1 = fnv1a32(clean, 0x811c9dc5).toString(16).padStart(8, '0');
+  const h2 = fnv1a32(clean, 0x9e3779b9).toString(16).padStart(8, '0');
+  const h3 = fnv1a32(clean, 0x85ebca6b).toString(16).padStart(8, '0');
+  const h4 = fnv1a32(clean, 0xc2b2ae35).toString(16).padStart(8, '0');
+  const p3 = `4${h2.slice(5, 8)}`;
+  const variantNibble = ((parseInt(h3.slice(0, 1), 16) & 0x3) | 0x8).toString(16);
+  const p4 = `${variantNibble}${h3.slice(1, 4)}`;
+  const p5 = `${h3.slice(4, 8)}${h4}`;
+  return `${h1}-${h2.slice(0, 4)}-${p3}-${p4}-${p5}`;
+}
+
 export const tradeApi = {
   async checkHealth(): Promise<{ online: boolean; latencyMs: number; version?: string }> {
     const t0 = Date.now();
@@ -479,10 +504,18 @@ export const tradeApi = {
   async syncOfflineBatch(ops: SyncOperation[]) {
     const payload = {
       operations: ops.map((op) => ({
-        client_uid: op.id,
-        entity: op.op,
-        order_no: op.orderNo,
-        payload: { title_zh: op.titleZh, title_ru: op.titleRu },
+        operation_uid: toOperationUuid(op.id),
+        entity: op.op || 'unknown',
+        operation: 'create',
+        base_version: 1,
+        payload: {
+          order_number: op.orderNo,
+          summary: op.titleZh || op.titleRu,
+          title_zh: op.titleZh,
+          title_ru: op.titleRu,
+          client_op_id: op.id,
+        },
+        client_ts: new Date().toISOString(),
       })),
     };
     const res = await apiClient.post('/sync/batch/', payload);

@@ -34,7 +34,6 @@ const DEMO_ACCOUNTS: { role: UserRole; email: string; zh: string; ru: string; co
 const SERVER_PRESETS = [
   { labelZh: '☁ 云端线上', labelRu: '☁ Облако', url: DEFAULT_SERVER_URL },
   { labelZh: '💻 本地局域网', labelRu: '💻 Локальная сеть', url: 'http://192.168.0.108:8000' },
-  { labelZh: '📱 模拟器', labelRu: '📱 Эмулятор', url: 'http://10.0.2.2:8000' },
 ];
 
 export const LoginScreen: React.FC = () => {

@@ -39,7 +39,7 @@ export function getAccessToken(): string | null {
 
 export const apiClient = axios.create({
   baseURL: `${DEFAULT_SERVER_URL}/api/v1`,
-  timeout: 8000,
+  timeout: 15000,
   headers: {
     'Content-Type': 'application/json',
     Accept: 'application/json',
@@ -68,8 +68,10 @@ apiClient.interceptors.response.use(
         });
         const newAccess = res.data?.access;
         if (newAccess) {
+          const newRefresh = res.data?.refresh || refreshToken;
           accessToken = newAccess;
-          await storage.saveTokens(newAccess, refreshToken);
+          refreshToken = newRefresh;
+          await storage.saveTokens(newAccess, newRefresh);
           original.headers.Authorization = `Bearer ${newAccess}`;
           return apiClient(original);
         }

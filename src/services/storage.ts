@@ -7,6 +7,7 @@ const KEYS = {
   SERVER_URL: 'sinorus_server_url',
   LANG: 'sinorus_lang',
   USER_NAME: 'sinorus_user_name',
+  CACHED_PROFILE: 'sinorus_cached_profile',
   SYNC_QUEUE: 'sinorus_sync_queue',
   BIOMETRIC_CREDS: 'sinorus_bio_creds',
   DONE_TODOS: 'sinorus_done_todos',
@@ -16,6 +17,15 @@ const KEYS = {
   SCANNED_CARTONS: 'sinorus_scanned_cartons',
   TARGET_BOXES: 'sinorus_target_boxes',
 };
+
+export interface CachedAuthProfile {
+  fullName: string;
+  email: string;
+  role: string;
+  companyId: number | null;
+  companyNameRu: string;
+  companyNameCn: string;
+}
 
 // In-memory fallback so storage never crashes in Expo Go / Web / Simulator
 const memStore = new Map<string, string>();
@@ -89,6 +99,35 @@ export const storage = {
 
   async loadUserName(): Promise<string | null> {
     return await safeGet(KEYS.USER_NAME);
+  },
+
+  async saveCachedProfile(profile: CachedAuthProfile) {
+    await safeSet(KEYS.CACHED_PROFILE, JSON.stringify(profile));
+  },
+
+  async loadCachedProfile(): Promise<CachedAuthProfile | null> {
+    const raw = await safeGet(KEYS.CACHED_PROFILE);
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.role === 'string') {
+        return {
+          fullName: typeof parsed.fullName === 'string' ? parsed.fullName : '',
+          email: typeof parsed.email === 'string' ? parsed.email : '',
+          role: parsed.role,
+          companyId: typeof parsed.companyId === 'number' ? parsed.companyId : null,
+          companyNameRu: typeof parsed.companyNameRu === 'string' ? parsed.companyNameRu : '',
+          companyNameCn: typeof parsed.companyNameCn === 'string' ? parsed.companyNameCn : '',
+        };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  },
+
+  async clearCachedProfile() {
+    await safeDelete(KEYS.CACHED_PROFILE);
   },
 
   async saveSyncQueue(queue: SyncOperation[]) {

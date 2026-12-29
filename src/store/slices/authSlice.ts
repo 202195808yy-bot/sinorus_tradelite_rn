@@ -107,11 +107,12 @@ const initialState: AuthState = {
 };
 
 export const hydrateSessionThunk = createAsyncThunk('auth/hydrateSession', async () => {
-  const [tokens, savedUrl, savedLang, savedName] = await Promise.all([
+  const [tokens, savedUrl, savedLang, savedName, cachedProfile] = await Promise.all([
     storage.loadTokens(),
     storage.loadServerUrl(),
     storage.loadLang(),
     storage.loadUserName(),
+    storage.loadCachedProfile(),
   ]);
   if (savedUrl) setServerBaseUrl(savedUrl);
   if (tokens.access) {
@@ -119,7 +120,17 @@ export const hydrateSessionThunk = createAsyncThunk('auth/hydrateSession', async
     try {
       const me = await tradeApi.fetchMe();
       const parsed = parseProfile(me);
-      await storage.saveUserName(parsed.fullName);
+      await Promise.all([
+        storage.saveUserName(parsed.fullName),
+        storage.saveCachedProfile({
+          fullName: parsed.fullName,
+          email: parsed.email,
+          role: parsed.role,
+          companyId: parsed.companyId,
+          companyNameRu: parsed.companyNameRu,
+          companyNameCn: parsed.companyNameCn,
+        }),
+      ]);
       return {
         hasToken: true,
         apiOnline: true,
@@ -131,7 +142,7 @@ export const hydrateSessionThunk = createAsyncThunk('auth/hydrateSession', async
       // If server explicitly rejected token (401/403) and refresh failed, force re-login
       if (err?.response?.status === 401 || err?.response?.status === 403) {
         setAuthTokens(null, null);
-        await storage.clearTokens();
+        await Promise.all([storage.clearTokens(), storage.clearCachedProfile()]);
         return {
           hasToken: false,
           apiOnline: true,
@@ -141,15 +152,29 @@ export const hydrateSessionThunk = createAsyncThunk('auth/hydrateSession', async
         };
       }
       // Network unreachable: restore cached session in offline mode
+      const offlineRole = cachedProfile ? mapBackendRole(cachedProfile.role) : 'R1_BUYER';
+      const fallback = parseProfile(undefined, offlineRole, cachedProfile?.email);
       return {
         hasToken: true,
         apiOnline: false,
         serverUrl: savedUrl || DEFAULT_SERVER_URL,
         lang: savedLang || ('ru' as Lang),
-        parsed: {
-          ...parseProfile(undefined, undefined, undefined),
-          fullName: savedName || 'Иван Иванов',
-        },
+        parsed: cachedProfile
+          ? {
+              ...fallback,
+              fullName: cachedProfile.fullName || savedName || fallback.fullName,
+              email: cachedProfile.email || fallback.email,
+              role: offlineRole,
+              companyId: cachedProfile.companyId ?? fallback.companyId,
+              companyNameRu: cachedProfile.companyNameRu || fallback.companyNameRu,
+              companyNameCn: cachedProfile.companyNameCn || fallback.companyNameCn,
+              permissions: DEFAULT_PERMS_BY_ROLE[offlineRole],
+              activeOrg: offlineRole === 'R2_SUPPLIER' ? ('cn_supplier' as const) : ('ru_buyer' as const),
+            }
+          : {
+              ...fallback,
+              fullName: savedName || 'Иван Иванов',
+            },
       };
     }
   }
@@ -202,6 +227,14 @@ export const loginWithApiThunk = createAsyncThunk(
       await Promise.all([
         storage.saveUserName(parsed.fullName),
         storage.saveBiometricCreds(email, password),
+        storage.saveCachedProfile({
+          fullName: parsed.fullName,
+          email: parsed.email,
+          role: parsed.role,
+          companyId: parsed.companyId,
+          companyNameRu: parsed.companyNameRu,
+          companyNameCn: parsed.companyNameCn,
+        }),
       ]);
       return {
         mode: 'live' as const,
@@ -220,7 +253,17 @@ export const loginWithOtpThunk = createAsyncThunk(
     try {
       const data = await tradeApi.verifyOtp(email, otpCode);
       const parsed = parseProfile(data.profile, data.role || data.user?.role_code, email);
-      await storage.saveUserName(parsed.fullName);
+      await Promise.all([
+        storage.saveUserName(parsed.fullName),
+        storage.saveCachedProfile({
+          fullName: parsed.fullName,
+          email: parsed.email,
+          role: parsed.role,
+          companyId: parsed.companyId,
+          companyNameRu: parsed.companyNameRu,
+          companyNameCn: parsed.companyNameCn,
+        }),
+      ]);
       return {
         mode: 'live' as const,
         authMethod: 'otp' as const,
@@ -238,7 +281,17 @@ export const switchOrganizationThunk = createAsyncThunk(
     try {
       const data = await tradeApi.switchOrganization(companyId);
       const parsed = parseProfile(data.profile, data.role);
-      await storage.saveUserName(parsed.fullName);
+      await Promise.all([
+        storage.saveUserName(parsed.fullName),
+        storage.saveCachedProfile({
+          fullName: parsed.fullName,
+          email: parsed.email,
+          role: parsed.role,
+          companyId: parsed.companyId,
+          companyNameRu: parsed.companyNameRu,
+          companyNameCn: parsed.companyNameCn,
+        }),
+      ]);
       return {
         parsed,
         detail: data.detail || '',
@@ -294,6 +347,7 @@ const authSlice = createSlice({
     logout(state) {
       setAuthTokens(null, null);
       storage.clearTokens().catch(() => {});
+      storage.clearCachedProfile().catch(() => {});
       state.isLoggedIn = false;
       state.organizations = [];
     },

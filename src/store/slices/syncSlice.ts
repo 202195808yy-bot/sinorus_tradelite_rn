@@ -1,7 +1,7 @@
 import { createAsyncThunk, createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { INITIAL_SYNC_QUEUE } from '../../data/mockData';
 import { storage } from '../../services/storage';
-import { tradeApi } from '../../services/tradeApi';
+import { toOperationUuid, tradeApi } from '../../services/tradeApi';
 import { SyncOperation } from '../../types/models';
 
 export interface SyncState {
@@ -22,13 +22,34 @@ export const hydrateSyncQueueThunk = createAsyncThunk('sync/hydrate', async () =
 
 export const syncNowThunk = createAsyncThunk('sync/syncNow', async (pendingOps: SyncOperation[]) => {
   if (pendingOps.length === 0) {
-    return { synced: 0, mode: 'live' as const };
+    return { synced: 0, mode: 'live' as const, appliedIds: [] as string[], conflictIds: [] as string[] };
   }
   try {
-    await tradeApi.syncOfflineBatch(pendingOps);
-    return { synced: pendingOps.length, mode: 'live' as const };
+    const data = await tradeApi.syncOfflineBatch(pendingOps);
+    const appliedSet = new Set<string>(
+      Array.isArray(data?.appliedUids) ? data.appliedUids.map((u: unknown) => String(u).toLowerCase()) : []
+    );
+    const conflictSet = new Set<string>(
+      Array.isArray(data?.conflictUids) ? data.conflictUids.map((u: unknown) => String(u).toLowerCase()) : []
+    );
+    if (Array.isArray(data?.results)) {
+      for (const r of data.results) {
+        const uid = String(r?.operation_uid || r?.operationUid || '').toLowerCase();
+        if (!uid) continue;
+        if (r?.status === 'conflict') conflictSet.add(uid);
+        else if (r?.status === 'applied') appliedSet.add(uid);
+      }
+    }
+    const appliedIds: string[] = [];
+    const conflictIds: string[] = [];
+    for (const op of pendingOps) {
+      const uid = toOperationUuid(op.id).toLowerCase();
+      if (conflictSet.has(uid)) conflictIds.push(op.id);
+      else if (appliedSet.has(uid)) appliedIds.push(op.id);
+    }
+    return { synced: appliedIds.length, mode: 'live' as const, appliedIds, conflictIds };
   } catch {
-    return { synced: pendingOps.length, mode: 'offline' as const };
+    return { synced: 0, mode: 'offline' as const, appliedIds: [] as string[], conflictIds: [] as string[] };
   }
 });
 
@@ -79,13 +100,19 @@ const syncSlice = createSlice({
       .addCase(syncNowThunk.pending, (state) => {
         state.isSyncing = true;
       })
-      .addCase(syncNowThunk.fulfilled, (state) => {
+      .addCase(syncNowThunk.fulfilled, (state, action) => {
         state.isSyncing = false;
-        state.syncQueue = state.syncQueue.map((it) =>
-          it.status === 'pending' ? { ...it, status: 'applied' } : it
-        );
-        state.lastSyncAt = new Date().toTimeString().slice(0, 5);
-        storage.saveSyncQueue(state.syncQueue).catch(() => {});
+        if (action.payload.mode === 'live') {
+          const appliedIds = new Set(action.payload.appliedIds);
+          const conflictIds = new Set(action.payload.conflictIds);
+          state.syncQueue = state.syncQueue.map((it) => {
+            if (conflictIds.has(it.id)) return { ...it, status: 'conflict' };
+            if (appliedIds.has(it.id)) return { ...it, status: 'applied' };
+            return it;
+          });
+          state.lastSyncAt = new Date().toTimeString().slice(0, 5);
+          storage.saveSyncQueue(state.syncQueue).catch(() => {});
+        }
       })
       .addCase(syncNowThunk.rejected, (state) => {
         state.isSyncing = false;
